@@ -82,25 +82,25 @@ fun BatchScreen(
                 )
             }
 
-            TimeshtampSectionHeader(
-                title = "Выбор файлов",
-                subtitle = "Ошибка одного файла не останавливает очередь.",
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.chipSpacing)) {
-                Button(
-                    onClick = {
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    enabled = !uiState.processing,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Выбрать фото") }
-
-                Button(
-                    onClick = { legacyPicker.launch(arrayOf("image/*")) },
-                    enabled = !uiState.processing,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Выбрать через файловый менеджер") }
+            TimeshtampSectionCard {
+                Column(verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionInnerSpacing)) {
+                    TimeshtampSectionHeader(
+                        title = "Выбор файлов",
+                        subtitle = "Ошибка одного файла не останавливает очередь.",
+                    )
+                    Button(
+                        onClick = {
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        enabled = !uiState.processing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Выбрать фото") }
+                    Button(
+                        onClick = { legacyPicker.launch(arrayOf("image/*")) },
+                        enabled = !uiState.processing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Выбрать через файловый менеджер") }
+                }
             }
 
             if (uiState.processing) {
@@ -111,26 +111,38 @@ fun BatchScreen(
             }
 
             uiState.result?.let { result ->
-                Text(
-                    text = "Готово: ${result.successCount} из ${result.items.size}",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (result.failures.isNotEmpty()) {
-                    Text(
-                        text = "Ошибки: ${result.failures.size}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    result.failures.take(5).forEach { failure ->
-                        Text(
-                            text = failure.error ?: "Ошибка",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                TimeshtampSectionCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionInnerSpacing)) {
+                        if (result.aborted) {
+                            Text(
+                                text = result.abortReason ?: "Импорт отменён",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        } else {
+                            Text(
+                                text = "Готово: ${result.successCount} из ${result.items.size}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            if (result.failures.isNotEmpty()) {
+                                Text(
+                                    text = "Ошибки: ${result.failures.size}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                result.failures.take(5).forEach { failure ->
+                                    Text(
+                                        text = failure.error ?: "Ошибка",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 }
-
+

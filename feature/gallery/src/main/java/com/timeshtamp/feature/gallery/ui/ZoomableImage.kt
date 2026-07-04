@@ -1,11 +1,15 @@
 package com.timeshtamp.feature.gallery.ui
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -14,12 +18,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import coil.compose.AsyncImage
+
+private const val MinScale = 1f
+private const val MaxScale = 5f
+private const val DoubleTapScale = 2.5f
+private const val ZoomedThreshold = MinScale + 0.01f
+
+internal object ZoomableImageMath {
+    fun clampOffset(raw: Offset, layoutSize: IntSize, scale: Float): Offset {
+        if (layoutSize == IntSize.Zero || scale <= MinScale) return Offset.Zero
+        val maxX = (layoutSize.width * (scale - MinScale)) / 2f
+        val maxY = (layoutSize.height * (scale - MinScale)) / 2f
+        if (maxX <= 0f && maxY <= 0f) return Offset.Zero
+        return Offset(
+            x = if (maxX > 0f) raw.x.coerceIn(-maxX, maxX) else 0f,
+            y = if (maxY > 0f) raw.y.coerceIn(-maxY, maxY) else 0f,
+        )
+    }
+}
 
 @Composable
 fun ZoomableImage(
@@ -29,44 +52,106 @@ fun ZoomableImage(
     onTap: () -> Unit = {},
     onZoomChanged: (Boolean) -> Unit = {},
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    var scale by remember(model) { mutableFloatStateOf(MinScale) }
+    var offset by remember(model) { mutableStateOf(Offset.Zero) }
     var layoutSize by remember { mutableStateOf(IntSize.Zero) }
 
-    fun clampOffset(raw: Offset, currentScale: Float): Offset {
-        if (layoutSize == IntSize.Zero || currentScale <= 1f) return Offset.Zero
-        val maxX = (layoutSize.width * (currentScale - 1f)) / 2f
-        val maxY = (layoutSize.height * (currentScale - 1f)) / 2f
-        return Offset(
-            x = raw.x.coerceIn(-maxX, maxX),
-            y = raw.y.coerceIn(-maxY, maxY),
-        )
+    LaunchedEffect(model) {
+        onZoomChanged(false)
+    }
+
+    LaunchedEffect(scale) {
+        onZoomChanged(scale > ZoomedThreshold)
     }
 
     fun applyScale(newScale: Float, focal: Offset = Offset.Zero) {
-        val clamped = newScale.coerceIn(1f, 5f)
-        if (clamped <= 1f) {
-            scale = 1f
+        val clamped = newScale.coerceIn(MinScale, MaxScale)
+        if (clamped <= MinScale) {
+            scale = MinScale
             offset = Offset.Zero
-            onZoomChanged(false)
             return
         }
-        scale = clamped
-        offset = clampOffset(offset, clamped)
-        onZoomChanged(true)
-    }
 
-    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-        applyScale(scale * zoomChange)
-        if (scale > 1f) {
-            offset = clampOffset(offset + panChange, scale)
+        if (layoutSize != IntSize.Zero && focal.isSpecified) {
+            val center = Offset(layoutSize.width / 2f, layoutSize.height / 2f)
+            if (scale > MinScale) {
+                val focus = focal - center
+                val scaleFactor = clamped / scale
+                offset = (offset - focus) * scaleFactor + focus
+            } else {
+                val delta = center - focal
+                offset = ZoomableImageMath.clampOffset(delta * 0.5f, layoutSize, clamped)
+            }
         }
+
+        scale = clamped
+        offset = ZoomableImageMath.clampOffset(offset, layoutSize, clamped)
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onSizeChanged { layoutSize = it },
+            .onSizeChanged { layoutSize = it }
+            .pointerInput(model, layoutSize) {
+                if (layoutSize == IntSize.Zero) return@pointerInput
+
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        val shouldTransform = scale > MinScale || pressedCount >= 2
+                        if (!shouldTransform) {
+                            if (!event.changes.any { it.pressed }) return@awaitEachGesture
+                            continue
+                        }
+
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+                        val centroid = event.calculateCentroid(useCurrent = true)
+                        val priorScale = scale
+                        val newScale = (scale * zoomChange).coerceIn(MinScale, MaxScale)
+
+                        if (newScale <= MinScale) {
+                            scale = MinScale
+                            offset = Offset.Zero
+                        } else {
+                            if (zoomChange != 1f && centroid.isSpecified) {
+                                val center = Offset(layoutSize.width / 2f, layoutSize.height / 2f)
+                                val focus = centroid - center
+                                val scaleFactor = newScale / priorScale.coerceAtLeast(MinScale)
+                                offset = (offset - focus) * scaleFactor + focus
+                            }
+                            if (priorScale > MinScale && panChange.isSpecified) {
+                                offset = ZoomableImageMath.clampOffset(
+                                    offset + panChange,
+                                    layoutSize,
+                                    newScale,
+                                )
+                            } else {
+                                offset = ZoomableImageMath.clampOffset(offset, layoutSize, newScale)
+                            }
+                            scale = newScale
+                        }
+
+                        event.changes.forEach { change ->
+                            if (change.pressed) change.consume()
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
+            .pointerInput(model) {
+                detectTapGestures(
+                    onTap = { onTap() },
+                    onDoubleTap = { tapOffset ->
+                        if (scale > MinScale + 0.05f) {
+                            applyScale(MinScale)
+                        } else {
+                            applyScale(DoubleTapScale, tapOffset)
+                        }
+                    },
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
         AsyncImage(
@@ -80,33 +165,6 @@ fun ZoomableImage(
                     scaleY = scale
                     translationX = offset.x
                     translationY = offset.y
-                }
-                .then(
-                    if (scale > 1.01f) {
-                        Modifier.transformable(state = transformState)
-                    } else {
-                        Modifier
-                    },
-                )
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = { onTap() },
-                        onDoubleTap = { tapOffset ->
-                            if (scale > 1.05f) {
-                                applyScale(1f)
-                            } else {
-                                applyScale(2.5f, tapOffset)
-                                if (layoutSize != IntSize.Zero) {
-                                    val center = Offset(
-                                        layoutSize.width / 2f,
-                                        layoutSize.height / 2f,
-                                    )
-                                    val delta = center - tapOffset
-                                    offset = clampOffset(delta * 0.5f, 2.5f)
-                                }
-                            }
-                        },
-                    )
                 },
         )
     }

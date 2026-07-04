@@ -1,8 +1,10 @@
 package com.timeshtamp.feature.camera
 
 import android.content.Context
+import android.hardware.camera2.CaptureRequest
 import android.view.Surface
-import androidx.camera.core.AspectRatio
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
@@ -11,12 +13,15 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
-import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -25,9 +30,19 @@ data class CameraSession(
     val imageCapture: ImageCapture,
     val camera: Camera,
     val cameraInfo: CameraInfo,
+    val defaultFocusStrategy: DefaultFocusStrategy,
+    val qualityHints: QualityCaptureHints,
 )
 
 object CameraController {
+    private const val JPEG_CAPTURE_QUALITY = 100
+
+    private val maxQualityResolutionSelector = ResolutionSelector.Builder()
+        .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+        .build()
+
+    @OptIn(ExperimentalCamera2Interop::class)
     suspend fun bindPreview(
         context: Context,
         lifecycleOwner: LifecycleOwner,
@@ -36,30 +51,49 @@ object CameraController {
         val provider = context.getCameraProvider()
         val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
         val preview = Preview.Builder()
-            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+            .setResolutionSelector(maxQualityResolutionSelector)
             .setTargetRotation(rotation)
             .build()
             .also { it.setSurfaceProvider(previewView.surfaceProvider) }
-        val imageCapture = ImageCapture.Builder()
-            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .setTargetRotation(rotation)
-            .build()
+        val imageCapture = buildMaxQualityImageCapture(rotation)
         val selector = resolveBackCameraSelector(provider)
         provider.unbindAll()
         val viewPort = previewView.getViewPort(rotation)
-            ?: throw IllegalStateException("PreviewView ещё не готов")
-        val useCaseGroup = UseCaseGroup.Builder()
-            .addUseCase(preview)
-            .addUseCase(imageCapture)
-            .setViewPort(viewPort)
-            .build()
-        val camera = provider.bindToLifecycle(lifecycleOwner, selector, useCaseGroup)
-        return CameraSession(
+        val camera = CameraDeviceSupport.bindCameraUseCases(
+            provider = provider,
+            lifecycleOwner = lifecycleOwner,
+            selector = selector,
+            preview = preview,
+            imageCapture = imageCapture,
+            viewPort = viewPort,
+        )
+        val focusStrategy = runCatching {
+            CameraDeviceSupport.readDefaultFocusStrategy(camera.cameraInfo)
+        }.getOrDefault(DefaultFocusStrategy.CONTINUOUS)
+        val qualityHints = runCatching {
+            CameraDeviceSupport.readQualityCaptureHints(camera.cameraInfo)
+        }.getOrDefault(QualityCaptureHints())
+        val session = CameraSession(
             imageCapture = imageCapture,
             camera = camera,
             cameraInfo = camera.cameraInfo,
+            defaultFocusStrategy = focusStrategy,
+            qualityHints = qualityHints,
         )
+        runCatching { restoreDefaultFocus(session) }
+        return session
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun buildMaxQualityImageCapture(rotation: Int): ImageCapture {
+        val builder = ImageCapture.Builder()
+            .setResolutionSelector(maxQualityResolutionSelector)
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .setTargetRotation(rotation)
+            .setJpegQuality(JPEG_CAPTURE_QUALITY)
+        Camera2Interop.Extender(builder)
+            .setCaptureRequestOption(CaptureRequest.JPEG_QUALITY, JPEG_CAPTURE_QUALITY.toByte())
+        return builder.build()
     }
 
     fun setFlashMode(imageCapture: ImageCapture, mode: Int) {
@@ -70,16 +104,37 @@ object CameraController {
         session.camera.cameraControl.enableTorch(enabled)
     }
 
+    fun restoreDefaultFocus(session: CameraSession) {
+        CameraDeviceSupport.applyDefaultFocus(
+            camera = session.camera,
+            strategy = session.defaultFocusStrategy,
+            qualityHints = session.qualityHints,
+        )
+    }
+
     fun focusAt(
         previewView: PreviewView,
         session: CameraSession,
         x: Float,
         y: Float,
+        executor: Executor,
     ) {
+        CameraDeviceSupport.clearCamera2FocusOverrides(
+            camera = session.camera,
+            qualityHints = session.qualityHints,
+            focusStrategy = session.defaultFocusStrategy,
+        )
+
         val factory = previewView.meteringPointFactory
         val point = factory.createPoint(x, y)
-        val action = FocusMeteringAction.Builder(point).build()
+        val action = FocusMeteringAction.Builder(point)
+            .setAutoCancelDuration(1_500, TimeUnit.MILLISECONDS)
+            .build()
         session.camera.cameraControl.startFocusAndMetering(action)
+            .addListener(
+                { restoreDefaultFocus(session) },
+                executor,
+            )
     }
 
     private fun resolveBackCameraSelector(provider: ProcessCameraProvider): CameraSelector {

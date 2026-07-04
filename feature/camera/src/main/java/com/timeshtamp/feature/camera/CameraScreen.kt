@@ -104,7 +104,8 @@ fun CameraScreen(
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FIT_CENTER
-            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+            // COMPATIBLE (TextureView) — шире поддержка OEM, чем SurfaceView/PERFORMANCE.
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
 
@@ -145,6 +146,14 @@ fun CameraScreen(
             }
             runCatching { CameraController.setFlashMode(session.imageCapture, mode) }
                 .onFailure { ex -> snackbar.showSnackbar(ex.message ?: "Вспышка недоступна") }
+        }
+    }
+
+    LaunchedEffect(uiState.focusVisible, cameraSession) {
+        if (!uiState.focusVisible) {
+            cameraSession?.let { session ->
+                runCatching { CameraController.restoreDefaultFocus(session) }
+            }
         }
     }
 
@@ -222,7 +231,13 @@ fun CameraScreen(
                             detectTapGestures { offset ->
                                 val session = cameraSession ?: return@detectTapGestures
                                 runCatching {
-                                    CameraController.focusAt(previewView, session, offset.x, offset.y)
+                                    CameraController.focusAt(
+                                        previewView = previewView,
+                                        session = session,
+                                        x = offset.x,
+                                        y = offset.y,
+                                        executor = executor,
+                                    )
                                 }.onFailure { ex ->
                                     scope.launch {
                                         snackbar.showSnackbar(ex.message ?: "Фокус недоступен")

@@ -25,9 +25,16 @@ object StampLayoutMath {
         val xUpper = max(0f, imageWidth - textWidth)
         val yLower = textHeight.coerceAtMost(imageHeight)
         val yUpper = textHeight.coerceAtLeast(imageHeight)
+        val x = (imageWidth - textWidth - rightInset).coerceIn(0f, xUpper)
+        val yBaselineRaw = imageHeight - bottomInset
+        val yBaseline = if (yLower <= yUpper) {
+            yBaselineRaw.coerceIn(yLower, yUpper)
+        } else {
+            yBaselineRaw.coerceIn(yUpper, yLower)
+        }
         return Position(
-            x = (imageWidth - textWidth - rightInset).coerceIn(0f, xUpper),
-            yBaseline = (imageHeight - bottomInset).coerceIn(yLower, yUpper),
+            x = x,
+            yBaseline = yBaseline,
         )
     }
 }

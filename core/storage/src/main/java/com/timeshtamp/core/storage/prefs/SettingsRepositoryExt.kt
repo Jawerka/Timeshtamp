@@ -96,6 +96,7 @@ internal object SettingsRepositoryKeys {
     val stampOffsetXPercent = androidx.datastore.preferences.core.floatPreferencesKey("stamp_offset_x_percent")
     /** @deprecated migrated to [stampInsetBottomPercent] */
     val stampOffsetYPercent = androidx.datastore.preferences.core.floatPreferencesKey("stamp_offset_y_percent")
+    val lastStampDateTimeMs = androidx.datastore.preferences.core.longPreferencesKey("last_stamp_datetime_ms")
 }
 
 internal fun readStampSettings(prefs: androidx.datastore.preferences.core.Preferences): StampSettings {
@@ -132,4 +133,11 @@ private fun readOffsetSeconds(
     prefs[secondsKey]?.let { return it.coerceIn(TimeOffsetLimits.MIN_SECONDS, TimeOffsetLimits.MAX_SECONDS) }
     prefs[minutesKey]?.let { return (it * 60).coerceIn(TimeOffsetLimits.MIN_SECONDS, TimeOffsetLimits.MAX_SECONDS) }
     return defaultSeconds
+}
+
+internal fun readLastStampDateTime(
+    prefs: androidx.datastore.preferences.core.Preferences,
+): java.time.LocalDateTime? {
+    val epochMs = prefs[SettingsRepositoryKeys.lastStampDateTimeMs] ?: return null
+    return com.timeshtamp.core.domain.TimeAdvance.fromEpochMillis(epochMs)
 }

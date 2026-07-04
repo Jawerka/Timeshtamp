@@ -7,8 +7,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import com.timeshtamp.core.domain.AppThemeMode
 import com.timeshtamp.core.domain.StampSettings
+import com.timeshtamp.core.domain.TimeAdvance
 import com.timeshtamp.core.domain.TimeOffsetLimits
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.time.LocalDateTime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -32,6 +34,16 @@ class SettingsRepository @Inject constructor(
         prefs[SettingsRepositoryKeys.themeMode]?.let { name ->
             runCatching { AppThemeMode.valueOf(name) }.getOrNull()
         } ?: AppThemeMode.SYSTEM
+    }
+
+    val lastStampDateTime: Flow<LocalDateTime?> = context.dataStore.data.map { prefs ->
+        readLastStampDateTime(prefs)
+    }
+
+    suspend fun setLastStampDateTime(dateTime: LocalDateTime) {
+        context.dataStore.edit {
+            it[SettingsRepositoryKeys.lastStampDateTimeMs] = TimeAdvance.toEpochMillis(dateTime)
+        }
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {

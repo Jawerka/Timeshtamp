@@ -9,22 +9,27 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
 object BitmapUtils {
-    const val MAX_DECODE_DIMENSION = 4096
+    /** Longest edge after decode; 8192 keeps ~50 MP sensors at full resolution. */
+    const val MAX_DECODE_DIMENSION = 8192
+    const val JPEG_OUTPUT_QUALITY = 100
 
     fun decodeWithExifRotation(bytes: ByteArray): Bitmap {
         return decodeWithExifRotation(ByteArrayInputStream(bytes))
     }
 
-    fun decodeWithExifRotation(inputStream: InputStream): Bitmap {
+    fun decodeWithExifRotation(inputStream: InputStream, maxDimension: Int = MAX_DECODE_DIMENSION): Bitmap {
         val bytes = inputStream.readBytes()
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOptions)
         val sampleSize = calculateInSampleSize(
             width = boundsOptions.outWidth,
             height = boundsOptions.outHeight,
-            maxDimension = MAX_DECODE_DIMENSION,
+            maxDimension = maxDimension,
         )
-        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decodeOptions = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
             ?: throw IllegalArgumentException("Unable to decode image")
         val rotation = readExifRotation(ByteArrayInputStream(bytes))
@@ -61,7 +66,7 @@ object BitmapUtils {
         }
     }
 
-    fun compressJpeg(bitmap: Bitmap, quality: Int = 95): ByteArray {
+    fun compressJpeg(bitmap: Bitmap, quality: Int = JPEG_OUTPUT_QUALITY): ByteArray {
         val stream = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)
         return stream.toByteArray()

@@ -16,6 +16,9 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.verify
 import java.io.ByteArrayInputStream
 import java.time.LocalDateTime
 import kotlinx.coroutines.flow.flowOf
@@ -68,8 +71,8 @@ class PhotoProcessingServiceTest {
     fun deletePhoto_removesFilesAndRecord() = runTest {
         coEvery { photoRepository.getPhoto("photo-1") } returns samplePhoto
         service.deletePhoto("photo-1")
-        coVerify { mediaStore.delete(Uri.parse(samplePhoto.originalContentUri)) }
-        coVerify { mediaStore.delete(Uri.parse(samplePhoto.stampedContentUri)) }
+        verify { mediaStore.delete(Uri.parse(samplePhoto.originalContentUri)) }
+        verify { mediaStore.delete(Uri.parse(samplePhoto.stampedContentUri)) }
         coVerify { photoRepository.delete("photo-1") }
     }
 
@@ -183,6 +186,73 @@ class PhotoProcessingServiceTest {
     }
 
     @Test
+    fun processSingle_decodeFailure_deletesOriginal() = runTest {
+        mockkObject(BitmapUtils)
+        try {
+            every { BitmapUtils.decodeWithExifRotation(any<ByteArray>()) } throws
+                IllegalArgumentException("Unable to decode image")
+            val originalSaved = SavedImage(
+                uri = Uri.parse("content://orig-orphan"),
+                relativePath = "DCIM/Timeshtamp/originals/orig_bad.jpg",
+                displayName = "orig_bad.jpg",
+            )
+            coEvery {
+                mediaStore.saveBytes(any(), StoragePaths.ORIGINALS, "orig_bad.jpg")
+            } returns originalSaved
+
+            val outcome = service.processSingle(
+                StampRequest(
+                    sourceBytes = jpegBytes,
+                    dateTime = LocalDateTime.now(),
+                    source = PhotoSource.CAMERA,
+                    displayName = "bad.jpg",
+                ),
+            )
+
+            assertTrue(outcome.isFailure)
+            assertEquals(ProcessingError.DecodeFailed, outcome.exceptionOrNull()?.unwrapProcessingError())
+            verify { mediaStore.delete(originalSaved.uri) }
+            coVerify(exactly = 0) { photoRepository.save(any()) }
+        } finally {
+            unmockkObject(BitmapUtils)
+        }
+    }
+
+    @Test
+    fun processSingle_roomSaveFailure_deletesSavedFiles() = runTest {
+        val originalSaved = SavedImage(
+            uri = Uri.parse("content://orig"),
+            relativePath = "DCIM/Timeshtamp/originals/orig_cam.jpg",
+            displayName = "orig_cam.jpg",
+        )
+        val stampedSaved = SavedImage(
+            uri = Uri.parse("content://stamp"),
+            relativePath = "DCIM/Timeshtamp/stamped/cam.jpg",
+            displayName = "cam.jpg",
+        )
+        coEvery {
+            mediaStore.saveBytes(jpegBytes, StoragePaths.ORIGINALS, "orig_cam.jpg")
+        } returns originalSaved
+        coEvery {
+            mediaStore.saveBytes(any(), StoragePaths.STAMPED, "cam.jpg")
+        } returns stampedSaved
+        coEvery { photoRepository.save(any()) } throws RuntimeException("room failed")
+
+        val outcome = service.processSingle(
+            StampRequest(
+                sourceBytes = jpegBytes,
+                dateTime = LocalDateTime.now(),
+                source = PhotoSource.CAMERA,
+                displayName = "cam.jpg",
+            ),
+        )
+
+        assertTrue(outcome.isFailure)
+        verify { mediaStore.delete(stampedSaved.uri) }
+        verify { mediaStore.delete(originalSaved.uri) }
+    }
+
+    @Test
     fun restamp_savesBeforeDeleteOldStamped() = runTest {
         val newDateTime = LocalDateTime.of(2026, 6, 1, 10, 0, 0)
         val newStamped = SavedImage(
@@ -203,8 +273,8 @@ class PhotoProcessingServiceTest {
         coVerifyOrder {
             mediaStore.saveBytes(any(), StoragePaths.STAMPED, "x.jpg")
             photoRepository.save(match { it.stampedContentUri == newStamped.uri.toString() })
-            mediaStore.delete(Uri.parse(samplePhoto.stampedContentUri))
         }
+        verify { mediaStore.delete(Uri.parse(samplePhoto.stampedContentUri)) }
     }
 
     @Test
@@ -219,8 +289,21 @@ class PhotoProcessingServiceTest {
         val outcome = service.restamp("photo-1", LocalDateTime.now())
         assertTrue(outcome.isFailure)
 
-        coVerify(exactly = 0) { mediaStore.delete(Uri.parse(samplePhoto.stampedContentUri)) }
+        verify(exactly = 0) { mediaStore.delete(Uri.parse(samplePhoto.stampedContentUri)) }
         coVerify(exactly = 0) { photoRepository.save(any()) }
+    }
+
+    @Test
+    fun processBatch_tooManyFiles_aborts() = runTest {
+        val uris = List(100) { Uri.parse("content://file/$it") }
+        val result = service.processBatch(
+            uris = uris,
+            baseDateTime = LocalDateTime.now(),
+            source = PhotoSource.IMPORT,
+        )
+        assertTrue(result.aborted)
+        assertTrue(result.abortReason?.contains("99") == true)
+        coVerify(exactly = 0) { mediaStore.saveBytes(any(), any(), any()) }
     }
 
     @Test

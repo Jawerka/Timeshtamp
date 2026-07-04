@@ -191,7 +191,12 @@ class GalleryViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true) }
             try {
-                val dt = LocalDateTime.of(year, month, day, hour, minute, second)
+                val dt = runCatching {
+                    LocalDateTime.of(year, month, day, hour, minute, second)
+                }.getOrElse {
+                    _uiState.update { it.copy(message = "Некорректная дата") }
+                    return@launch
+                }
                 val appearance = selected.stampAppearance ?: settingsRepository.settings.first().appearance
                 val outcome = photoProcessingService.restamp(selected.id, dt, appearance)
                 outcome.fold(
@@ -244,33 +249,64 @@ class GalleryViewModel @Inject constructor(
 
     fun confirmDelete() {
         val selected = _uiState.value.currentPhoto ?: return
+        if (_uiState.value.isProcessing) return
         val wasLast = _uiState.value.photos.size <= 1
         val newIndex = (_uiState.value.viewerIndex - 1).coerceAtLeast(0)
         viewModelScope.launch {
-            photoProcessingService.deletePhoto(selected.id)
-            _uiState.update {
-                it.copy(
-                    showDeleteDialog = false,
-                    viewerOpen = !wasLast,
-                    viewerIndex = newIndex,
-                    message = "Удалено",
-                )
+            _uiState.update { it.copy(isProcessing = true) }
+            try {
+                photoProcessingService.deletePhoto(selected.id)
+                _uiState.update {
+                    it.copy(
+                        showDeleteDialog = false,
+                        viewerOpen = !wasLast,
+                        viewerIndex = newIndex,
+                        message = "Удалено",
+                    )
+                }
+            } catch (ex: Exception) {
+                _uiState.update {
+                    it.copy(
+                        showDeleteDialog = false,
+                        message = ex.toProcessingError().userMessage(),
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
             }
         }
     }
 
     fun confirmBatchDelete() {
         val ids = _uiState.value.selectedIds.toList()
-        if (ids.isEmpty()) return
+        if (ids.isEmpty() || _uiState.value.isProcessing) return
         viewModelScope.launch {
-            ids.forEach { photoProcessingService.deletePhoto(it) }
-            _uiState.update {
-                it.copy(
-                    selectionMode = false,
-                    selectedIds = emptySet(),
-                    showBatchDeleteDialog = false,
-                    message = GalleryLabels.deletedCount(ids.size),
-                )
+            _uiState.update { it.copy(isProcessing = true) }
+            var deleted = 0
+            var failed = 0
+            try {
+                ids.forEach { id ->
+                    try {
+                        photoProcessingService.deletePhoto(id)
+                        deleted++
+                    } catch (_: Exception) {
+                        failed++
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        selectionMode = false,
+                        selectedIds = emptySet(),
+                        showBatchDeleteDialog = false,
+                        message = when {
+                            failed == 0 -> GalleryLabels.deletedCount(deleted)
+                            deleted == 0 -> "Не удалось удалить выбранные фото"
+                            else -> "Удалено: $deleted, ошибок: $failed"
+                        },
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
             }
         }
     }

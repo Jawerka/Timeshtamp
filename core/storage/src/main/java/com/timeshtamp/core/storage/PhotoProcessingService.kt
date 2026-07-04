@@ -85,60 +85,64 @@ class PhotoProcessingService @Inject constructor(
                 relativeDir = request.originalDir,
                 displayName = originalName,
             )
-        } catch (ex: Exception) {
+        } catch (_: Exception) {
             throw ProcessingException(ProcessingError.StorageFailed)
         }
 
-        val bitmap = try {
-            when {
-                request.sourceBytes != null -> BitmapUtils.decodeWithExifRotation(request.sourceBytes)
-                request.sourceUri != null -> mediaStoreStorage.openInputStream(request.sourceUri).use {
-                    BitmapUtils.decodeWithExifRotation(it)
-                }
-                else -> throw ProcessingException(ProcessingError.NoSource)
-            }
-        } catch (ex: ProcessingException) {
-            throw ex
-        } catch (_: IllegalArgumentException) {
-            throw ProcessingException(ProcessingError.DecodeFailed)
-        }
-
-        val stampedBitmap = StampRenderer.render(bitmap, request.dateTime, settings.appearance)
-        if (stampedBitmap != bitmap) bitmap.recycle()
-
-        val stampedBytes = try {
-            BitmapUtils.compressJpeg(stampedBitmap)
-        } finally {
-            stampedBitmap.recycle()
-        }
-
-        val stampedSaved = try {
-            mediaStoreStorage.saveBytes(
-                bytes = stampedBytes,
-                relativeDir = request.stampedDir,
-                displayName = stampedName,
-            )
-        } catch (ex: Exception) {
-            throw ProcessingException(ProcessingError.StorageFailed)
-        }
-
-        val record = PhotoRecord(
-            id = UUID.randomUUID().toString(),
-            originalRelativePath = originalSaved.relativePath,
-            stampedRelativePath = stampedSaved.relativePath,
-            originalContentUri = originalSaved.uri.toString(),
-            stampedContentUri = stampedSaved.uri.toString(),
-            appliedTimestampMs = TimeAdvance.toEpochMillis(request.dateTime),
-            source = request.source,
-            createdAtMs = System.currentTimeMillis(),
-            stampAppearance = settings.appearance,
-        )
         try {
-            photoRepository.save(record)
+            val bitmap = try {
+                BitmapUtils.decodeWithExifRotation(originalBytes)
+            } catch (ex: ProcessingException) {
+                throw ex
+            } catch (_: IllegalArgumentException) {
+                throw ProcessingException(ProcessingError.DecodeFailed)
+            }
+
+            val stampedBitmap = StampRenderer.render(bitmap, request.dateTime, settings.appearance)
+            if (stampedBitmap != bitmap) bitmap.recycle()
+
+            val stampedBytes = try {
+                BitmapUtils.compressJpeg(stampedBitmap)
+            } finally {
+                stampedBitmap.recycle()
+            }
+
+            val stampedSaved = try {
+                mediaStoreStorage.saveBytes(
+                    bytes = stampedBytes,
+                    relativeDir = request.stampedDir,
+                    displayName = stampedName,
+                )
+            } catch (_: Exception) {
+                throw ProcessingException(ProcessingError.StorageFailed)
+            }
+
+            val record = PhotoRecord(
+                id = UUID.randomUUID().toString(),
+                originalRelativePath = originalSaved.relativePath,
+                stampedRelativePath = stampedSaved.relativePath,
+                originalContentUri = originalSaved.uri.toString(),
+                stampedContentUri = stampedSaved.uri.toString(),
+                appliedTimestampMs = TimeAdvance.toEpochMillis(request.dateTime),
+                source = request.source,
+                createdAtMs = System.currentTimeMillis(),
+                stampAppearance = settings.appearance,
+            )
+            try {
+                photoRepository.save(record)
+            } catch (_: Exception) {
+                runCatching { mediaStoreStorage.delete(stampedSaved.uri) }
+                throw ProcessingException(ProcessingError.StorageFailed)
+            }
+            return record
         } catch (ex: Exception) {
-            throw ProcessingException(ProcessingError.StorageFailed)
+            runCatching { mediaStoreStorage.delete(originalSaved.uri) }
+            when (ex) {
+                is ProcessingException -> throw ex
+                is IllegalArgumentException -> throw ProcessingException(ProcessingError.DecodeFailed)
+                else -> throw ex
+            }
         }
-        return record
     }
 
     suspend fun restamp(
@@ -181,43 +185,45 @@ class PhotoProcessingService @Inject constructor(
             }
             val stamped = StampRenderer.render(bitmap, newDateTime, renderAppearance)
             if (stamped != bitmap) bitmap.recycle()
-            val bytes = BitmapUtils.compressJpeg(stamped)
-            stamped.recycle()
-
-            val stampedSaved = try {
-                mediaStoreStorage.saveBytes(
-                    bytes = bytes,
-                    relativeDir = StoragePaths.STAMPED,
-                    displayName = existing.stampedRelativePath.substringAfterLast('/'),
-                )
-            } catch (ex: Exception) {
-                throw ProcessingException(ProcessingError.StorageFailed)
-            }
-
-            val updated = existing.copy(
-                stampedContentUri = stampedSaved.uri.toString(),
-                stampedRelativePath = stampedSaved.relativePath,
-                appliedTimestampMs = TimeAdvance.toEpochMillis(newDateTime),
-                stampAppearance = renderAppearance,
-            )
             try {
-                photoRepository.save(updated)
-            } catch (ex: Exception) {
-                runCatching { mediaStoreStorage.delete(stampedSaved.uri) }
-                throw ProcessingException(ProcessingError.StorageFailed)
-            }
+                val bytes = BitmapUtils.compressJpeg(stamped)
+                val stampedSaved = try {
+                    mediaStoreStorage.saveBytes(
+                        bytes = bytes,
+                        relativeDir = StoragePaths.STAMPED,
+                        displayName = existing.stampedRelativePath.substringAfterLast('/'),
+                    )
+                } catch (_: Exception) {
+                    throw ProcessingException(ProcessingError.StorageFailed)
+                }
 
-            if (oldStampedUri.toString() != stampedSaved.uri.toString()) {
-                runCatching { mediaStoreStorage.delete(oldStampedUri) }
+                val updated = existing.copy(
+                    stampedContentUri = stampedSaved.uri.toString(),
+                    stampedRelativePath = stampedSaved.relativePath,
+                    appliedTimestampMs = TimeAdvance.toEpochMillis(newDateTime),
+                    stampAppearance = renderAppearance,
+                )
+                try {
+                    photoRepository.save(updated)
+                } catch (_: Exception) {
+                    runCatching { mediaStoreStorage.delete(stampedSaved.uri) }
+                    throw ProcessingException(ProcessingError.StorageFailed)
+                }
+
+                if (oldStampedUri.toString() != stampedSaved.uri.toString()) {
+                    runCatching { mediaStoreStorage.delete(oldStampedUri) }
+                }
+                updated
+            } finally {
+                stamped.recycle()
             }
-            updated
         }
     }
 
     suspend fun deletePhoto(photoId: String) {
         val photo = photoRepository.getPhoto(photoId) ?: return
-        runCatching { mediaStoreStorage.delete(Uri.parse(photo.originalContentUri)) }
         runCatching { mediaStoreStorage.delete(Uri.parse(photo.stampedContentUri)) }
+        runCatching { mediaStoreStorage.delete(Uri.parse(photo.originalContentUri)) }
         photoRepository.delete(photoId)
     }
 
@@ -280,10 +286,6 @@ class PhotoProcessingService @Inject constructor(
             items = items,
             outputDir = StoragePaths.STAMPED,
         )
-    }
-
-    suspend fun decodeBitmap(uri: Uri): Bitmap {
-        return mediaStoreStorage.openInputStream(uri).use { BitmapUtils.decodeWithExifRotation(it) }
     }
 
     suspend fun regenerateAllStamps(

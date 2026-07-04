@@ -13,3 +13,10 @@ captures/
 # Keystore
 *.jks
 *.keystore
+
+# Agent instructions (local only)
+AGENTS.md
+
+# Cursor / IDE local
+.cursor/
+*.plan.md

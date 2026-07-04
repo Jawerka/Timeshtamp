@@ -40,9 +40,12 @@ fun StampStyleSection(
     appearance: StampAppearance,
     onAppearanceChange: (StampAppearance) -> Unit,
     modifier: Modifier = Modifier,
+    showSectionTitle: Boolean = true,
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionSpacing)) {
-        Text("Стиль штампа", style = MaterialTheme.typography.titleMedium)
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionInnerSpacing)) {
+        if (showSectionTitle) {
+            Text("Стиль", style = MaterialTheme.typography.titleMedium)
+        }
 
         Text("Пресет оборудования", style = MaterialTheme.typography.labelLarge)
         FlowRow(

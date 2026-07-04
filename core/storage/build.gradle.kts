@@ -36,6 +36,8 @@ dependencies {
     implementation(project(":core:domain"))
     implementation(project(":core:stamp"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation("androidx.lifecycle:lifecycle-process:${libs.versions.lifecycle.get()}")
     implementation(libs.androidx.datastore)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

@@ -18,6 +18,7 @@ fun StampPositionSection(
     appearance: StampAppearance,
     onAppearanceChange: (StampAppearance) -> Unit,
     modifier: Modifier = Modifier,
+    showSectionTitle: Boolean = true,
 ) {
     val rightLabel = (appearance.insetRightPercent * 100f).roundToInt()
     val bottomLabel = (appearance.insetBottomPercent * 100f).roundToInt()
@@ -26,12 +27,9 @@ fun StampPositionSection(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionInnerSpacing),
     ) {
-        Text("Расположение", style = MaterialTheme.typography.titleMedium)
-        Text(
-            text = "Отступ от правого края фото. 0% — вплотную к краю.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (showSectionTitle) {
+            Text("Расположение", style = MaterialTheme.typography.titleMedium)
+        }
         Text("От правого края: $rightLabel%", style = MaterialTheme.typography.labelLarge)
         Slider(
             value = appearance.insetRightPercent,
@@ -47,11 +45,6 @@ fun StampPositionSection(
             },
             valueRange = StampLayoutLimits.INSET_MIN..StampLayoutLimits.INSET_MAX,
             modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            text = "Отступ от нижнего края фото. 0% — вплотную к краю.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text("От нижнего края: $bottomLabel%", style = MaterialTheme.typography.labelLarge)
         Slider(

@@ -35,12 +35,6 @@ class StorageVisibilityManager @Inject constructor(
         }
     }
 
-    /** @deprecated Use [ensureOriginalsHidden] + [applyRootVisibility] */
-    fun apply(settings: StampSettings) {
-        ensureOriginalsHidden()
-        applyRootVisibility(settings)
-    }
-
     private val collection: android.net.Uri
         get() = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 

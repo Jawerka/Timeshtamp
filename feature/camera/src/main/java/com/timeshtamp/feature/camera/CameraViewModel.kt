@@ -10,6 +10,7 @@ import com.timeshtamp.core.domain.toProcessingError
 import com.timeshtamp.core.domain.userMessage
 import com.timeshtamp.core.storage.PhotoProcessingService
 import com.timeshtamp.core.storage.StampRequest
+import com.timeshtamp.core.storage.prefs.LastStampDateTimeStore
 import com.timeshtamp.core.storage.prefs.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
@@ -59,6 +60,7 @@ data class CameraUiState(
 class CameraViewModel @Inject constructor(
     private val photoProcessingService: PhotoProcessingService,
     private val settingsRepository: SettingsRepository,
+    private val lastStampDateTimeStore: LastStampDateTimeStore,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
@@ -68,6 +70,14 @@ class CameraViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = StampSettings(),
     )
+
+    init {
+        viewModelScope.launch {
+            lastStampDateTimeStore.awaitLoaded()?.let { saved ->
+                applyDateTime(saved, persist = false)
+            }
+        }
+    }
 
     fun setCameraReady(ready: Boolean) = _uiState.update { it.copy(isCameraReady = ready) }
 
@@ -107,27 +117,36 @@ class CameraViewModel @Inject constructor(
     fun closeSheets() = _uiState.update { it.copy(showTimeSheet = false, showDateSheet = false) }
 
     fun updateTime(hour: Int, minute: Int, second: Int) {
-        _uiState.update { state ->
-            val updated = state.dateTime.withHour(hour).withMinute(minute).withSecond(second)
-            state.copy(dateTime = updated, stampText = StampFormat.format(updated), showTimeSheet = false)
+        viewModelScope.launch {
+            val updated = _uiState.value.dateTime.withHour(hour).withMinute(minute).withSecond(second)
+            applyDateTime(updated, persist = true, closeTimeSheet = true)
         }
     }
 
     fun updateDate(day: Int, month: Int, year: Int) {
         val safeDay = day.coerceIn(1, LocalDate.of(year, month, 1).lengthOfMonth())
-        _uiState.update { state ->
+        viewModelScope.launch {
             runCatching {
-                val updated = state.dateTime.withYear(year).withMonth(month).withDayOfMonth(safeDay)
-                state.copy(dateTime = updated, stampText = StampFormat.format(updated), showDateSheet = false)
+                val updated = _uiState.value.dateTime.withYear(year).withMonth(month).withDayOfMonth(safeDay)
+                applyDateTime(updated, persist = true, closeDateSheet = true)
             }.getOrElse {
-                state.copy(message = "Некорректная дата", showDateSheet = false)
+                _uiState.update { it.copy(message = "Некорректная дата", showDateSheet = false) }
             }
         }
     }
 
     fun capture(jpegBytes: ByteArray) {
         viewModelScope.launch {
-            _uiState.update { it.copy(captureFeedback = CaptureFeedback.Saving, message = null) }
+            var started = false
+            _uiState.update { state ->
+                if (state.captureFeedback != CaptureFeedback.Ready) {
+                    state
+                } else {
+                    started = true
+                    state.copy(captureFeedback = CaptureFeedback.Saving, message = null)
+                }
+            }
+            if (!started) return@launch
             try {
                 if (jpegBytes.isEmpty()) throw IllegalArgumentException("Пустой снимок")
                 val current = _uiState.value.dateTime
@@ -148,13 +167,8 @@ class CameraViewModel @Inject constructor(
                             maxSeconds = prefs.offsetMaxSeconds,
                             randomizeSeconds = prefs.randomizeSeconds,
                         )
-                        _uiState.update {
-                            it.copy(
-                                captureFeedback = CaptureFeedback.Saved,
-                                dateTime = next,
-                                stampText = StampFormat.format(next),
-                            )
-                        }
+                        applyDateTime(next, persist = true)
+                        _uiState.update { it.copy(captureFeedback = CaptureFeedback.Saved) }
                         delay(1_400)
                         _uiState.update {
                             if (it.captureFeedback == CaptureFeedback.Saved) {
@@ -185,4 +199,23 @@ class CameraViewModel @Inject constructor(
     }
 
     fun consumeMessage() = _uiState.update { it.copy(message = null) }
+
+    private suspend fun applyDateTime(
+        dateTime: LocalDateTime,
+        persist: Boolean,
+        closeTimeSheet: Boolean = false,
+        closeDateSheet: Boolean = false,
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                dateTime = dateTime,
+                stampText = StampFormat.format(dateTime),
+                showTimeSheet = if (closeTimeSheet) false else state.showTimeSheet,
+                showDateSheet = if (closeDateSheet) false else state.showDateSheet,
+            )
+        }
+        if (persist) {
+            lastStampDateTimeStore.save(dateTime)
+        }
+    }
 }

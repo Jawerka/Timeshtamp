@@ -3,9 +3,12 @@ package com.timeshtamp.feature.batch
 import android.net.Uri
 import com.timeshtamp.core.domain.BatchResult
 import com.timeshtamp.core.storage.PhotoProcessingService
+import com.timeshtamp.core.storage.prefs.LastStampDateTimeStore
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import java.time.LocalDateTime
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -29,12 +32,14 @@ import org.robolectric.annotation.Config
 class BatchViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val photoProcessingService = mockk<PhotoProcessingService>()
+    private val lastStampDateTimeStore = mockk<LastStampDateTimeStore>(relaxed = true)
     private lateinit var viewModel: BatchViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
-        viewModel = BatchViewModel(photoProcessingService)
+        coEvery { lastStampDateTimeStore.awaitLoaded() } returns null
+        viewModel = BatchViewModel(photoProcessingService, lastStampDateTimeStore)
     }
 
     @After
@@ -81,6 +86,7 @@ class BatchViewModelTest {
     fun setBaseDateTime_updatesStampText() = runTest {
         val dt = LocalDateTime.of(2026, 1, 2, 3, 4, 5)
         viewModel.setBaseDateTime(dt)
+        advanceUntilIdle()
         assertEquals("02.01.2026 03:04:05", viewModel.uiState.value.stampText)
     }
 }

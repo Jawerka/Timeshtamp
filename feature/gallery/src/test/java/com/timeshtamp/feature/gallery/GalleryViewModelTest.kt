@@ -149,6 +149,15 @@ class GalleryViewModelTest {
     }
 
     @Test
+    fun restamp_invalidDate_showsMessage() = runTest {
+        viewModel.openViewer(photoA)
+        viewModel.restamp(10, 0, 0, 31, 2, 2025)
+        advanceUntilIdle()
+        assertEquals("Некорректная дата", viewModel.uiState.value.message)
+        coVerify(exactly = 0) { photoProcessingService.restamp(any(), any(), any()) }
+    }
+
+    @Test
     fun restamp_closesSheetOnSuccess() = runTest {
         viewModel.openViewer(photoA)
         viewModel.openDateTimeSheet()

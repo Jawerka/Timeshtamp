@@ -49,6 +49,6 @@ adb logcat | Select-String Timeshtamp
 
 - [ ] `assembleRelease` без ошибок
 - [ ] Нет `INTERNET` в merged manifest
-- [ ] Съёмка + галерея + share на API 24 эмуляторе
+- [ ] Съёмка + галерея + share на API 30+ устройстве или эмуляторе
 - [ ] Re-stamp не трогает original
 - [ ] Unit-тесты зелёные

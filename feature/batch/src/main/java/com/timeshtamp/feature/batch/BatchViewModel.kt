@@ -7,6 +7,7 @@ import com.timeshtamp.core.domain.BatchResult
 import com.timeshtamp.core.domain.PhotoSource
 import com.timeshtamp.core.domain.StampFormat
 import com.timeshtamp.core.storage.PhotoProcessingService
+import com.timeshtamp.core.storage.prefs.LastStampDateTimeStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDateTime
 import javax.inject.Inject
@@ -29,9 +30,18 @@ data class BatchUiState(
 @HiltViewModel
 class BatchViewModel @Inject constructor(
     private val photoProcessingService: PhotoProcessingService,
+    private val lastStampDateTimeStore: LastStampDateTimeStore,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(BatchUiState())
     val uiState: StateFlow<BatchUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            lastStampDateTimeStore.awaitLoaded()?.let { saved ->
+                applyBaseDateTime(saved, persist = false)
+            }
+        }
+    }
 
     fun process(uris: List<Uri>) {
         if (uris.isEmpty() || _uiState.value.processing) return
@@ -53,7 +63,9 @@ class BatchViewModel @Inject constructor(
     }
 
     fun setBaseDateTime(dateTime: LocalDateTime) {
-        _uiState.update { it.copy(baseDateTime = dateTime, stampText = StampFormat.format(dateTime)) }
+        viewModelScope.launch {
+            applyBaseDateTime(dateTime, persist = true)
+        }
     }
 
     fun openDateSheet() = _uiState.update { it.copy(showDateSheet = true, showTimeSheet = false) }
@@ -61,27 +73,40 @@ class BatchViewModel @Inject constructor(
     fun closeSheets() = _uiState.update { it.copy(showDateSheet = false, showTimeSheet = false) }
 
     fun updateTime(hour: Int, minute: Int, second: Int) {
-        val updated = _uiState.value.baseDateTime.withHour(hour).withMinute(minute).withSecond(second)
-        _uiState.update {
-            it.copy(
-                baseDateTime = updated,
-                stampText = StampFormat.format(updated),
-                showTimeSheet = false,
-            )
+        viewModelScope.launch {
+            val updated = _uiState.value.baseDateTime.withHour(hour).withMinute(minute).withSecond(second)
+            applyBaseDateTime(updated, persist = true, closeTimeSheet = true)
         }
     }
 
     fun updateDate(day: Int, month: Int, year: Int) {
         val safeDay = day.coerceIn(1, java.time.LocalDate.of(year, month, 1).lengthOfMonth())
-        _uiState.update { state ->
+        viewModelScope.launch {
             runCatching {
-                val updated = state.baseDateTime.withYear(year).withMonth(month).withDayOfMonth(safeDay)
-                state.copy(
-                    baseDateTime = updated,
-                    stampText = StampFormat.format(updated),
-                    showDateSheet = false,
-                )
-            }.getOrElse { state.copy(showDateSheet = false) }
+                val updated = _uiState.value.baseDateTime.withYear(year).withMonth(month).withDayOfMonth(safeDay)
+                applyBaseDateTime(updated, persist = true, closeDateSheet = true)
+            }.getOrElse {
+                _uiState.update { it.copy(showDateSheet = false) }
+            }
+        }
+    }
+
+    private suspend fun applyBaseDateTime(
+        dateTime: LocalDateTime,
+        persist: Boolean,
+        closeTimeSheet: Boolean = false,
+        closeDateSheet: Boolean = false,
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                baseDateTime = dateTime,
+                stampText = StampFormat.format(dateTime),
+                showTimeSheet = if (closeTimeSheet) false else state.showTimeSheet,
+                showDateSheet = if (closeDateSheet) false else state.showDateSheet,
+            )
+        }
+        if (persist) {
+            lastStampDateTimeStore.save(dateTime)
         }
     }
 }

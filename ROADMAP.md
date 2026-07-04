@@ -2,48 +2,34 @@
 
 ## Vision
 
-Офлайн-приложение с надёжным пайплайном: съёмка / импорт / share → original + stamped → Room → in-app галерея → re-stamp только из original.
+Надёжный офлайн-пайплайн: съёмка / импорт / share → original + stamped → Room → галерея → re-stamp только из original. Ошибки некритичных шагов не ломают приложение.
 
-## v0.1 (базовый релиз)
+## v1.0 — Стабильный пайплайн (текущий фокус)
 
-- CameraX, wheel pickers, batch import, share intent
-- MediaStore `DCIM/Timeshtamp/`, Room, in-app gallery
-- Stamp settings, regenerate all
+- [x] Compensating cleanup в `processSingle` (orphan originals/stamped)
+- [x] Save-before-delete в `restamp`
+- [x] `LastStampDateTimeStore` — время между сессиями и reboot
+- [x] Camera: OEM-agnostic quality + focus
+- [x] UI guards: gallery delete, batch abort, camera concurrent capture
+- [x] CI (test + debug APK) + Release workflow (tag `v*`)
+- [ ] Instrumented тесты MediaStore на API 30/34
+- [ ] Orphan cleanup job (файлы без Room-записи)
 
-## v0.2 — Надёжность (текущий фокус)
+## v1.1 — UX
 
-- Save-before-delete в `restamp`
-- `ProcessingError` / `Result` в `PhotoProcessingService`
-- Originals **всегда** скрыты (`.nomedia`), toggle убран
-- Bitmap downsample (max 4096 px)
-- UI busy guards (gallery, batch)
-- Расширенные unit-тесты pipeline
+- Share activity: progress UI
+- Batch: детальный отчёт по каждому файлу
+- Gallery: retry при ошибке delete/restamp
+- Settings: wire или удалить `syncExifDateTime`
 
-## v0.3 — UX
+## v1.2 — Качество
 
-- Тёмная тема (SYSTEM / LIGHT / DARK)
-- UI polish (`TimeshtampColors`, dimens)
-- Batch: список ошибок
-- Share: persistable URI + user messages
-
-## v0.3.1 — Камера
-
-- Flash cycle OFF → AUTO → ON (короткое нажатие)
-- Torch (долгое нажатие)
-- Tap-to-focus + индикатор
-
-## v0.4 — Качество
-
-- Orphan cleanup job (originals без Room)
-- Wire или удалить `syncExifDateTime`
-- Instrumented tests MediaStore / stamp pixels
+- EXIF DateTimeOriginal sync (опционально, offline)
+- Stamp preview accuracy vs final capture crop
+- ProGuard rules audit для release
 
 ## Backlog
 
-- Widgets, shortcuts, export bundle
-- Dynamic Material You (Monet)
-
-## Non-goals
-
-- Интернет, облако, аналитика, crash-репортеры
-- «Коммерческая безопасность» (шифрование vault, лицензии)
+- Экспорт настроек штампа
+- Виджет быстрого доступа к камере
+- Desktop reference parity check

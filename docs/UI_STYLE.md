@@ -39,13 +39,14 @@
 | `DateTimeStampField` | Выбор даты/времени (импорт, камера) |
 | `TimeshtampEmptyState` | Пустая галерея и аналогичные состояния |
 | `TimeshtampProgressBlock` | Линейный прогресс + подпись (импорт, диалоги) |
+| `StampSettingsPreview` | Живое превью штампа в настройках (стиль + расположение) |
 
 ## Экраны
 
 ### Камера
 - Без TopAppBar (полноэкранный preview).
 - Preview `FIT_CENTER`, ViewPort из `PreviewView.getViewPort()` — preview и съёмка с одним crop, без зума.
-- Штамп на viewfinder: layout по crop-размеру снимка, позиция через CameraX `CoordinateTransform` (fallback: `PreviewCoordinateMapper` FIT_CENTER).
+- Штамп на viewfinder: layout через `CameraStampMapper` по размеру preview Box.
 - `DateTimeStampField` + FAB снизу.
 - Snackbar для ошибок.
 
@@ -62,8 +63,8 @@
 
 ### Настройки
 - Каждый логический блок — `TimeshtampSectionCard`.
+- Штамп: одна карточка с **живым превью** (`StampSettingsPreview`), стилем, расположением и кнопкой перегенерации.
 - Слайдеры и переключатели разнесены по карточкам.
-- Расположение штампа: два слайдера (% от правого и нижнего края), без превью.
 
 ## Типографика
 

@@ -3,7 +3,9 @@ package com.timeshtamp.core.storage.prefs
 import androidx.datastore.preferences.core.preferencesOf
 import com.timeshtamp.core.domain.StampFontFamily
 import com.timeshtamp.core.domain.StampPreset
+import com.timeshtamp.core.domain.TimeAdvance
 import com.timeshtamp.core.domain.TimeOffsetLimits
+import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -59,5 +61,20 @@ class SettingsRepositoryExtTest {
         )
         assertEquals(120, settings.offsetMinSeconds)
         assertEquals(420, settings.offsetMaxSeconds)
+    }
+
+    @Test
+    fun readLastStampDateTime_roundTrip() {
+        val dateTime = LocalDateTime.of(2026, 3, 20, 18, 5, 33)
+        val epochMs = TimeAdvance.toEpochMillis(dateTime)
+        val restored = readLastStampDateTime(
+            preferencesOf(SettingsRepositoryKeys.lastStampDateTimeMs to epochMs),
+        )
+        assertEquals(dateTime, restored)
+    }
+
+    @Test
+    fun readLastStampDateTime_nullWhenMissing() {
+        assertEquals(null, readLastStampDateTime(preferencesOf()))
     }
 }

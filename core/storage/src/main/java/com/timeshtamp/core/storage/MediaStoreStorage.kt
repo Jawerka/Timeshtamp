@@ -33,14 +33,8 @@ class MediaStoreStorage @Inject constructor(
             ?: throw IOException("Cannot open $uri")
     }
 
-    fun delete(uri: Uri) {
-        context.contentResolver.delete(uri, null, null)
-    }
-
-    fun copyToAppStorage(sourceUri: Uri, relativeDir: String, displayName: String): SavedImage {
-        openInputStream(sourceUri).use { input ->
-            return saveBytes(input.readBytes(), relativeDir, displayName)
-        }
+    fun delete(uri: Uri): Boolean {
+        return context.contentResolver.delete(uri, null, null) > 0
     }
 
     private fun saveViaMediaStore(
