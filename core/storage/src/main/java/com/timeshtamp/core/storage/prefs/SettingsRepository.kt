@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
+import com.timeshtamp.core.domain.AppThemeMode
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeOffsetLimits
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -27,6 +28,16 @@ class SettingsRepository @Inject constructor(
         it[SettingsRepositoryKeys.onboardingDone] ?: false
     }
 
+    val themeMode: Flow<AppThemeMode> = context.dataStore.data.map { prefs ->
+        prefs[SettingsRepositoryKeys.themeMode]?.let { name ->
+            runCatching { AppThemeMode.valueOf(name) }.getOrNull()
+        } ?: AppThemeMode.SYSTEM
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.dataStore.edit { it[SettingsRepositoryKeys.themeMode] = mode.name }
+    }
+
     suspend fun updateSettings(transform: (StampSettings) -> StampSettings) {
         context.dataStore.edit { prefs ->
             val current = readStampSettings(prefs)
@@ -38,7 +49,6 @@ class SettingsRepository @Inject constructor(
             prefs[SettingsRepositoryKeys.offsetMinSeconds] = offsetMinSeconds
             prefs[SettingsRepositoryKeys.offsetMaxSeconds] = offsetMaxSeconds
             prefs[SettingsRepositoryKeys.randomizeSeconds] = updated.randomizeSeconds
-            prefs[SettingsRepositoryKeys.hideOriginals] = updated.hideOriginalsFromGallery
             prefs[SettingsRepositoryKeys.hideAll] = updated.hideAllFromGallery
             prefs[SettingsRepositoryKeys.syncExif] = updated.syncExifDateTime
             writeAppearance(prefs, updated.appearance)

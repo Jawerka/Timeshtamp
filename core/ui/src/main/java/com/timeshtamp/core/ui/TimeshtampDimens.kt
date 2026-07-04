@@ -19,4 +19,10 @@ object TimeshtampDimens {
     val bottomSheetTitlePaddingV = 8.dp
     val bottomSheetActionPaddingH = 20.dp
     val bottomSheetActionPaddingV = 12.dp
+    val fabSize = 76.dp
+    val fabIconSize = 34.dp
+    val fabProgressSize = 30.dp
+    val sheetMaxHeight = 520.dp
+    val sectionHeaderGap = 4.dp
+    val focusRingSize = 72.dp
 }

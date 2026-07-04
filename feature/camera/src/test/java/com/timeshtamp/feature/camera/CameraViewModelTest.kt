@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -51,7 +52,7 @@ class CameraViewModelTest {
         val viewModel = createViewModel()
         viewModel.updateTime(10, 0, 0)
         val before = viewModel.uiState.value.dateTime
-        coEvery { photoProcessingService.processSingle(any()) } returns mockk(relaxed = true)
+        coEvery { photoProcessingService.processSingle(any()) } returns Result.success(mockk(relaxed = true))
 
         viewModel.capture(ByteArray(10) { it.toByte() })
         runCurrent()
@@ -76,7 +77,7 @@ class CameraViewModelTest {
     @Test
     fun capture_feedbackReturnsToReadyAfterDelay() = runTest {
         val viewModel = createViewModel()
-        coEvery { photoProcessingService.processSingle(any()) } returns mockk(relaxed = true)
+        coEvery { photoProcessingService.processSingle(any()) } returns Result.success(mockk(relaxed = true))
         viewModel.capture(byteArrayOf(1, 2, 3))
         runCurrent()
         assertEquals(CaptureFeedback.Saved, viewModel.uiState.value.captureFeedback)
@@ -94,9 +95,32 @@ class CameraViewModelTest {
     }
 
     @Test
+    fun cycleFlashMode_offAutoOnOff() = runTest {
+        val viewModel = createViewModel()
+        assertEquals(CaptureFlashMode.OFF, viewModel.uiState.value.flashState.captureMode)
+        viewModel.cycleFlashMode()
+        assertEquals(CaptureFlashMode.AUTO, viewModel.uiState.value.flashState.captureMode)
+        viewModel.cycleFlashMode()
+        assertEquals(CaptureFlashMode.ON, viewModel.uiState.value.flashState.captureMode)
+        viewModel.cycleFlashMode()
+        assertEquals(CaptureFlashMode.OFF, viewModel.uiState.value.flashState.captureMode)
+    }
+
+    @Test
+    fun toggleTorch_turnsOffCaptureFlashModes() = runTest {
+        val viewModel = createViewModel()
+        viewModel.cycleFlashMode()
+        viewModel.cycleFlashMode()
+        assertEquals(CaptureFlashMode.ON, viewModel.uiState.value.flashState.captureMode)
+        viewModel.toggleTorch()
+        assertTrue(viewModel.uiState.value.flashState.torchOn)
+        assertEquals(CaptureFlashMode.OFF, viewModel.uiState.value.flashState.captureMode)
+    }
+
+    @Test
     fun capture_callsProcessSingleWithCameraSource() = runTest {
         val viewModel = createViewModel()
-        coEvery { photoProcessingService.processSingle(any()) } returns mockk(relaxed = true)
+        coEvery { photoProcessingService.processSingle(any()) } returns Result.success(mockk(relaxed = true))
         viewModel.capture(byteArrayOf(1))
         advanceUntilIdle()
 

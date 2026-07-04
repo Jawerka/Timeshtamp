@@ -78,7 +78,7 @@ internal object SettingsRepositoryKeys {
     val hideOriginals = androidx.datastore.preferences.core.booleanPreferencesKey("hide_originals_from_gallery")
     val hideAll = androidx.datastore.preferences.core.booleanPreferencesKey("hide_all_from_gallery")
     val syncExif = androidx.datastore.preferences.core.booleanPreferencesKey("sync_exif_datetime")
-    val cameraFacing = androidx.datastore.preferences.core.stringPreferencesKey("last_camera_facing")
+    val themeMode = androidx.datastore.preferences.core.stringPreferencesKey("theme_mode")
     val onboardingDone = androidx.datastore.preferences.core.booleanPreferencesKey("onboarding_done")
     val stampPreset = androidx.datastore.preferences.core.stringPreferencesKey("stamp_preset")
     val stampFont = androidx.datastore.preferences.core.stringPreferencesKey("stamp_font")
@@ -116,7 +116,7 @@ internal fun readStampSettings(prefs: androidx.datastore.preferences.core.Prefer
         offsetMinSeconds = offsetMinSeconds,
         offsetMaxSeconds = offsetMaxSeconds,
         randomizeSeconds = prefs[SettingsRepositoryKeys.randomizeSeconds] ?: true,
-        hideOriginalsFromGallery = prefs[SettingsRepositoryKeys.hideOriginals] ?: true,
+        hideOriginalsFromGallery = true,
         hideAllFromGallery = prefs[SettingsRepositoryKeys.hideAll] ?: false,
         syncExifDateTime = prefs[SettingsRepositoryKeys.syncExif] ?: false,
         appearance = readAppearance(prefs),

@@ -22,7 +22,7 @@ class RegressionKnownIssuesTest {
                 hideOriginalsFromGallery = true,
             ),
         )
-        assertEquals(NomediaTargets(true, false), targets)
+        assertEquals(NomediaTargets(nomediaOnRoot = true, nomediaOnOriginals = true), targets)
     }
 
     @Test

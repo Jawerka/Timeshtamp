@@ -1,0 +1,24 @@
+package com.timeshtamp.core.stamp
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class BitmapUtilsTest {
+    @Test
+    fun calculateInSampleSize_downsamplesLargeDimensions() {
+        assertEquals(1, BitmapUtils.calculateInSampleSize(2048, 1536, 4096))
+        assertEquals(2, BitmapUtils.calculateInSampleSize(5000, 3000, 4096))
+        assertEquals(4, BitmapUtils.calculateInSampleSize(9000, 6000, 4096))
+    }
+
+    @Test
+    fun calculateInSampleSize_handlesInvalidBounds() {
+        assertEquals(1, BitmapUtils.calculateInSampleSize(0, 100, 4096))
+        assertEquals(1, BitmapUtils.calculateInSampleSize(-1, 100, 4096))
+    }
+
+    @Test
+    fun maxDecodeDimension_is4096() {
+        assertEquals(4096, BitmapUtils.MAX_DECODE_DIMENSION)
+    }
+}

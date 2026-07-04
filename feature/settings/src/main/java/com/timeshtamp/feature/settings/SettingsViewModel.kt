@@ -2,6 +2,7 @@ package com.timeshtamp.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.timeshtamp.core.domain.AppThemeMode
 import com.timeshtamp.core.domain.RegenerateResult
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.storage.PhotoProcessingService
@@ -46,17 +47,29 @@ class SettingsViewModel @Inject constructor(
         initialValue = StampSettings(),
     )
 
-    private val _regenerateState = MutableStateFlow(RegenerateUiState())
-    val regenerateState: StateFlow<RegenerateUiState> = _regenerateState.asStateFlow()
+    val themeMode: StateFlow<AppThemeMode> = settingsRepository.themeMode.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = AppThemeMode.SYSTEM,
+    )
 
-    private var regenerateJob: Job? = null
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch { settingsRepository.setThemeMode(mode) }
+    }
 
     fun update(transform: (StampSettings) -> StampSettings) {
         viewModelScope.launch {
             settingsRepository.updateSettings(transform)
-            visibilityManager.apply(settingsRepository.settings.first())
+            val current = settingsRepository.settings.first()
+            visibilityManager.ensureOriginalsHidden()
+            visibilityManager.applyRootVisibility(current)
         }
     }
+
+    private val _regenerateState = MutableStateFlow(RegenerateUiState())
+    val regenerateState: StateFlow<RegenerateUiState> = _regenerateState.asStateFlow()
+
+    private var regenerateJob: Job? = null
 
     fun startRegenerateAll() {
         if (_regenerateState.value.running) return

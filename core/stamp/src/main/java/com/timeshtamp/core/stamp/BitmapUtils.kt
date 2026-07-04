@@ -9,13 +9,23 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
 object BitmapUtils {
+    const val MAX_DECODE_DIMENSION = 4096
+
     fun decodeWithExifRotation(bytes: ByteArray): Bitmap {
         return decodeWithExifRotation(ByteArrayInputStream(bytes))
     }
 
     fun decodeWithExifRotation(inputStream: InputStream): Bitmap {
         val bytes = inputStream.readBytes()
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOptions)
+        val sampleSize = calculateInSampleSize(
+            width = boundsOptions.outWidth,
+            height = boundsOptions.outHeight,
+            maxDimension = MAX_DECODE_DIMENSION,
+        )
+        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
             ?: throw IllegalArgumentException("Unable to decode image")
         val rotation = readExifRotation(ByteArrayInputStream(bytes))
         if (rotation == 0) return bitmap
@@ -23,6 +33,16 @@ object BitmapUtils {
         val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         if (rotated != bitmap) bitmap.recycle()
         return rotated
+    }
+
+    fun calculateInSampleSize(width: Int, height: Int, maxDimension: Int): Int {
+        if (width <= 0 || height <= 0) return 1
+        var sampleSize = 1
+        var longest = maxOf(width, height)
+        while (longest / sampleSize > maxDimension) {
+            sampleSize *= 2
+        }
+        return sampleSize.coerceAtLeast(1)
     }
 
     fun readExifRotation(inputStream: InputStream): Int {

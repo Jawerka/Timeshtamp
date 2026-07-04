@@ -9,6 +9,8 @@ import com.timeshtamp.core.domain.StampAppearance
 import com.timeshtamp.core.domain.StampAppearanceMerger
 import com.timeshtamp.core.domain.StampFormat
 import com.timeshtamp.core.domain.TimeAdvance
+import com.timeshtamp.core.domain.userMessage
+import com.timeshtamp.core.domain.toProcessingError
 import com.timeshtamp.core.storage.PhotoProcessingService
 import com.timeshtamp.core.storage.PhotoRepository
 import com.timeshtamp.core.storage.prefs.SettingsRepository
@@ -36,6 +38,7 @@ data class GalleryUiState(
     val selectionMode: Boolean = false,
     val selectedIds: Set<String> = emptySet(),
     val showBatchDeleteDialog: Boolean = false,
+    val isProcessing: Boolean = false,
     val message: String? = null,
 ) {
     val currentPhoto: PhotoRecord?
@@ -184,19 +187,28 @@ class GalleryViewModel @Inject constructor(
 
     fun restamp(hour: Int, minute: Int, second: Int, day: Int, month: Int, year: Int) {
         val selected = _uiState.value.currentPhoto ?: return
+        if (_uiState.value.isProcessing) return
         viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true) }
             try {
                 val dt = LocalDateTime.of(year, month, day, hour, minute, second)
                 val appearance = selected.stampAppearance ?: settingsRepository.settings.first().appearance
-                photoProcessingService.restamp(selected.id, dt, appearance)
-                _uiState.update {
-                    it.copy(
-                        showDateTimeSheet = false,
-                        message = "Дата обновлена: ${StampFormat.format(dt)}",
-                    )
-                }
-            } catch (ex: Exception) {
-                _uiState.update { it.copy(message = ex.message) }
+                val outcome = photoProcessingService.restamp(selected.id, dt, appearance)
+                outcome.fold(
+                    onSuccess = {
+                        _uiState.update {
+                            it.copy(
+                                showDateTimeSheet = false,
+                                message = "Дата обновлена: ${StampFormat.format(dt)}",
+                            )
+                        }
+                    },
+                    onFailure = { ex ->
+                        _uiState.update { it.copy(message = ex.toProcessingError().userMessage()) }
+                    },
+                )
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
             }
         }
     }
@@ -204,19 +216,28 @@ class GalleryViewModel @Inject constructor(
     fun applyStampStyle() {
         val selected = _uiState.value.currentPhoto ?: return
         val appearance = _uiState.value.stampStyleDraft ?: return
+        if (_uiState.value.isProcessing) return
         viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true) }
             try {
                 val dt = TimeAdvance.fromEpochMillis(selected.appliedTimestampMs)
-                photoProcessingService.restamp(selected.id, dt, appearance)
-                _uiState.update {
-                    it.copy(
-                        showStampStyleSheet = false,
-                        stampStyleDraft = null,
-                        message = "Стиль штампа обновлён",
-                    )
-                }
-            } catch (ex: Exception) {
-                _uiState.update { it.copy(message = ex.message) }
+                val outcome = photoProcessingService.restamp(selected.id, dt, appearance)
+                outcome.fold(
+                    onSuccess = {
+                        _uiState.update {
+                            it.copy(
+                                showStampStyleSheet = false,
+                                stampStyleDraft = null,
+                                message = "Стиль штампа обновлён",
+                            )
+                        }
+                    },
+                    onFailure = { ex ->
+                        _uiState.update { it.copy(message = ex.toProcessingError().userMessage()) }
+                    },
+                )
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
             }
         }
     }

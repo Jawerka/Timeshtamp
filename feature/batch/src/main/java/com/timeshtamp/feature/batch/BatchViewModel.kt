@@ -34,17 +34,21 @@ class BatchViewModel @Inject constructor(
     val uiState: StateFlow<BatchUiState> = _uiState.asStateFlow()
 
     fun process(uris: List<Uri>) {
-        if (uris.isEmpty()) return
+        if (uris.isEmpty() || _uiState.value.processing) return
         viewModelScope.launch {
             _uiState.update { it.copy(processing = true, progress = 0f, result = null) }
-            val result = photoProcessingService.processBatch(
-                uris = uris,
-                baseDateTime = _uiState.value.baseDateTime,
-                source = PhotoSource.IMPORT,
-            ) { current, total, _ ->
-                _uiState.update { state -> state.copy(progress = current.toFloat() / total) }
+            try {
+                val result = photoProcessingService.processBatch(
+                    uris = uris,
+                    baseDateTime = _uiState.value.baseDateTime,
+                    source = PhotoSource.IMPORT,
+                ) { current, total, _ ->
+                    _uiState.update { state -> state.copy(progress = current.toFloat() / total) }
+                }
+                _uiState.update { it.copy(result = result, progress = 1f) }
+            } finally {
+                _uiState.update { it.copy(processing = false) }
             }
-            _uiState.update { it.copy(processing = false, result = result, progress = 1f) }
         }
     }
 

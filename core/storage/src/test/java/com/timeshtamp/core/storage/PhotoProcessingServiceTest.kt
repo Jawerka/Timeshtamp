@@ -1,15 +1,22 @@
 package com.timeshtamp.core.storage
 
+import android.graphics.Bitmap
 import android.net.Uri
 import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.PhotoSource
+import com.timeshtamp.core.domain.ProcessingError
+import com.timeshtamp.core.domain.ProcessingException
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeAdvance
+import com.timeshtamp.core.domain.toProcessingError
+import com.timeshtamp.core.stamp.BitmapUtils
 import com.timeshtamp.core.storage.prefs.SettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import java.io.ByteArrayInputStream
 import java.time.LocalDateTime
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -30,6 +37,10 @@ class PhotoProcessingServiceTest {
     private val visibilityManager = mockk<StorageVisibilityManager>(relaxed = true)
     private val settingsRepository = mockk<SettingsRepository>()
     private lateinit var service: PhotoProcessingService
+
+    private val jpegBytes = BitmapUtils.compressJpeg(
+        Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888),
+    )
 
     private val samplePhoto = PhotoRecord(
         id = "photo-1",
@@ -70,14 +81,11 @@ class PhotoProcessingServiceTest {
     }
 
     @Test
-    fun restamp_notFound_throws() = runTest {
+    fun restamp_notFound_returnsFailure() = runTest {
         coEvery { photoRepository.getPhoto("missing") } returns null
-        try {
-            service.restamp("missing", LocalDateTime.now())
-            error("Expected exception")
-        } catch (ex: IllegalArgumentException) {
-            assertEquals("Photo not found", ex.message)
-        }
+        val outcome = service.restamp("missing", LocalDateTime.now())
+        assertTrue(outcome.isFailure)
+        assertEquals(ProcessingError.NotFound, outcome.exceptionOrNull()?.unwrapProcessingError())
     }
 
     @Test
@@ -95,12 +103,8 @@ class PhotoProcessingServiceTest {
     fun processBatch_oneFailure_continuesQueue() = runTest {
         val uri1 = Uri.parse("content://one")
         val uri2 = Uri.parse("content://two")
-        coEvery {
-            mediaStore.openInputStream(uri1)
-        } throws RuntimeException("read failed")
-        coEvery {
-            mediaStore.openInputStream(uri2)
-        } throws RuntimeException("read failed")
+        coEvery { mediaStore.openInputStream(uri1) } throws RuntimeException("read failed")
+        coEvery { mediaStore.openInputStream(uri2) } throws RuntimeException("read failed")
 
         val result = service.processBatch(
             uris = listOf(uri1, uri2),
@@ -121,13 +125,137 @@ class PhotoProcessingServiceTest {
         coEvery { mediaStore.openInputStream(Uri.parse(samplePhoto.originalContentUri)) } throws
             IllegalStateException("must use original")
 
-        try {
-            service.restamp("photo-1", newDateTime)
-        } catch (_: IllegalStateException) {
-            // expected from our stub
-        }
+        service.restamp("photo-1", newDateTime)
 
         coVerify { mediaStore.openInputStream(Uri.parse(samplePhoto.originalContentUri)) }
         coVerify(exactly = 0) { mediaStore.openInputStream(Uri.parse(samplePhoto.stampedContentUri)) }
+    }
+
+    @Test
+    fun processSingle_noSource_returnsError() = runTest {
+        val outcome = service.processSingle(
+            StampRequest(
+                dateTime = LocalDateTime.now(),
+                source = PhotoSource.CAMERA,
+            ),
+        )
+        assertTrue(outcome.isFailure)
+        assertEquals(ProcessingError.NoSource, outcome.exceptionOrNull()?.unwrapProcessingError())
+        coVerify(exactly = 0) { photoRepository.save(any()) }
+    }
+
+    @Test
+    fun processSingle_savesOriginalStampedAndRecord() = runTest {
+        val dateTime = LocalDateTime.of(2026, 3, 15, 12, 0, 0)
+        val originalSaved = SavedImage(
+            uri = Uri.parse("content://orig"),
+            relativePath = "DCIM/Timeshtamp/originals/orig_cam.jpg",
+            displayName = "orig_cam.jpg",
+        )
+        val stampedSaved = SavedImage(
+            uri = Uri.parse("content://stamp"),
+            relativePath = "DCIM/Timeshtamp/stamped/cam.jpg",
+            displayName = "cam.jpg",
+        )
+        coEvery {
+            mediaStore.saveBytes(jpegBytes, StoragePaths.ORIGINALS, "orig_cam.jpg")
+        } returns originalSaved
+        coEvery {
+            mediaStore.saveBytes(any(), StoragePaths.STAMPED, "cam.jpg")
+        } returns stampedSaved
+
+        val outcome = service.processSingle(
+            StampRequest(
+                sourceBytes = jpegBytes,
+                dateTime = dateTime,
+                source = PhotoSource.CAMERA,
+                displayName = "cam.jpg",
+            ),
+        )
+
+        assertTrue(outcome.isSuccess)
+        val record = outcome.getOrThrow()
+        assertEquals(originalSaved.uri.toString(), record.originalContentUri)
+        assertEquals(stampedSaved.uri.toString(), record.stampedContentUri)
+        assertEquals(TimeAdvance.toEpochMillis(dateTime), record.appliedTimestampMs)
+        coVerify { visibilityManager.ensureOriginalsHidden() }
+        coVerify { photoRepository.save(match { it.id.isNotEmpty() }) }
+    }
+
+    @Test
+    fun restamp_savesBeforeDeleteOldStamped() = runTest {
+        val newDateTime = LocalDateTime.of(2026, 6, 1, 10, 0, 0)
+        val newStamped = SavedImage(
+            uri = Uri.parse("content://media/stamped-new"),
+            relativePath = "DCIM/Timeshtamp/stamped/x.jpg",
+            displayName = "x.jpg",
+        )
+        coEvery { photoRepository.getPhoto("photo-1") } returns samplePhoto
+        coEvery { mediaStore.openInputStream(Uri.parse(samplePhoto.originalContentUri)) } returns
+            ByteArrayInputStream(jpegBytes)
+        coEvery {
+            mediaStore.saveBytes(any(), StoragePaths.STAMPED, "x.jpg")
+        } returns newStamped
+
+        val outcome = service.restamp("photo-1", newDateTime)
+        assertTrue(outcome.isSuccess)
+
+        coVerifyOrder {
+            mediaStore.saveBytes(any(), StoragePaths.STAMPED, "x.jpg")
+            photoRepository.save(match { it.stampedContentUri == newStamped.uri.toString() })
+            mediaStore.delete(Uri.parse(samplePhoto.stampedContentUri))
+        }
+    }
+
+    @Test
+    fun restamp_saveFailure_keepsOldStamped() = runTest {
+        coEvery { photoRepository.getPhoto("photo-1") } returns samplePhoto
+        coEvery { mediaStore.openInputStream(Uri.parse(samplePhoto.originalContentUri)) } returns
+            ByteArrayInputStream(jpegBytes)
+        coEvery {
+            mediaStore.saveBytes(any(), StoragePaths.STAMPED, any())
+        } throws RuntimeException("save failed")
+
+        val outcome = service.restamp("photo-1", LocalDateTime.now())
+        assertTrue(outcome.isFailure)
+
+        coVerify(exactly = 0) { mediaStore.delete(Uri.parse(samplePhoto.stampedContentUri)) }
+        coVerify(exactly = 0) { photoRepository.save(any()) }
+    }
+
+    @Test
+    fun regenerateAllStamps_countsSuccessAndFailure() = runTest {
+        val photoA = samplePhoto.copy(id = "a")
+        val photoB = samplePhoto.copy(id = "b")
+        coEvery { photoRepository.getAllPhotos() } returns listOf(photoA, photoB)
+        coEvery { photoRepository.getPhoto("a") } returns photoA
+        coEvery { photoRepository.getPhoto("b") } returns photoB
+        coEvery { mediaStore.openInputStream(Uri.parse(samplePhoto.originalContentUri)) } returns
+            ByteArrayInputStream(jpegBytes)
+        var saveCall = 0
+        coEvery {
+            mediaStore.saveBytes(any(), StoragePaths.STAMPED, any())
+        } answers {
+            saveCall++
+            if (saveCall == 1) {
+                SavedImage(
+                    uri = Uri.parse("content://new"),
+                    relativePath = "DCIM/Timeshtamp/stamped/x.jpg",
+                    displayName = "x.jpg",
+                )
+            } else {
+                throw RuntimeException("fail")
+            }
+        }
+
+        val result = service.regenerateAllStamps()
+        assertEquals(2, result.total)
+        assertEquals(1, result.successCount)
+        assertEquals(1, result.failureCount)
+    }
+
+    private fun Throwable.unwrapProcessingError(): ProcessingError = when (this) {
+        is ProcessingException -> error
+        else -> toProcessingError()
     }
 }

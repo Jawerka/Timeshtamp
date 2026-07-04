@@ -4,17 +4,16 @@ import com.timeshtamp.core.domain.StampSettings
 
 /**
  * Pure mapping from gallery visibility settings to `.nomedia` placement.
- * Used by [StorageVisibilityManager] — must stay in sync with MediaStore writes.
+ * Originals are always hidden from the system gallery (invariant).
  */
 data class NomediaTargets(
     val nomediaOnRoot: Boolean,
-    val nomediaOnOriginals: Boolean,
+    val nomediaOnOriginals: Boolean = true,
 )
 
 object NomediaPolicy {
-    fun targetsFor(settings: StampSettings): NomediaTargets = when {
-        settings.hideAllFromGallery -> NomediaTargets(nomediaOnRoot = true, nomediaOnOriginals = false)
-        settings.hideOriginalsFromGallery -> NomediaTargets(nomediaOnRoot = false, nomediaOnOriginals = true)
-        else -> NomediaTargets(nomediaOnRoot = false, nomediaOnOriginals = false)
-    }
+    fun targetsFor(settings: StampSettings): NomediaTargets = NomediaTargets(
+        nomediaOnRoot = settings.hideAllFromGallery,
+        nomediaOnOriginals = true,
+    )
 }

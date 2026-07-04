@@ -8,6 +8,14 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.outlined.FlashAuto
+import androidx.compose.material.icons.outlined.FlashOff
+import androidx.compose.material.icons.outlined.FlashOn
+import androidx.compose.material3.IconButton
 import androidx.camera.core.ImageCapture
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Arrangement
@@ -59,12 +67,16 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.input.pointer.pointerInput
+import com.timeshtamp.core.ui.TimeshtampColors
 import com.timeshtamp.core.ui.TimeshtampDimens
+import com.timeshtamp.feature.camera.ui.FocusIndicator
 import com.timeshtamp.core.ui.components.DateTimeFieldStyle
 import com.timeshtamp.core.ui.components.DateTimeStampField
 import com.timeshtamp.feature.camera.ui.CameraStampOverlay
 import com.timeshtamp.feature.camera.ui.DateWheelSheet
 import com.timeshtamp.feature.camera.ui.TimeWheelSheet
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private fun requiredPermissions(): Array<String> = arrayOf(Manifest.permission.CAMERA)
@@ -74,7 +86,7 @@ private fun Context.hasAllPermissions(): Boolean =
         ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
     }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel = hiltViewModel(),
@@ -85,7 +97,7 @@ fun CameraScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var cameraSession by remember { mutableStateOf<CameraSession?>(null) }
     var previewSize by remember { mutableStateOf(IntSize.Zero) }
     var hasPermissions by remember { mutableStateOf(context.hasAllPermissions()) }
     val executor = remember { ContextCompat.getMainExecutor(context) }
@@ -106,11 +118,40 @@ fun CameraScreen(
         refreshPermissions()
         if (result.values.all { it }) {
             viewModel.setCameraReady(false)
-            imageCapture = null
+            cameraSession = null
         } else {
             scope.launch {
                 snackbar.showSnackbar("Нужно разрешение камеры")
             }
+        }
+    }
+
+    LaunchedEffect(uiState.flashState, cameraSession) {
+        val session = cameraSession ?: return@LaunchedEffect
+        val flash = uiState.flashState
+        if (flash.torchOn) {
+            runCatching {
+                CameraController.setTorchEnabled(session, true)
+                CameraController.setFlashMode(session.imageCapture, ImageCapture.FLASH_MODE_OFF)
+            }.onFailure { ex ->
+                snackbar.showSnackbar(ex.message ?: "Фонарик недоступен")
+            }
+        } else {
+            runCatching { CameraController.setTorchEnabled(session, false) }
+            val mode = when (flash.captureMode) {
+                CaptureFlashMode.OFF -> ImageCapture.FLASH_MODE_OFF
+                CaptureFlashMode.AUTO -> ImageCapture.FLASH_MODE_AUTO
+                CaptureFlashMode.ON -> ImageCapture.FLASH_MODE_ON
+            }
+            runCatching { CameraController.setFlashMode(session.imageCapture, mode) }
+                .onFailure { ex -> snackbar.showSnackbar(ex.message ?: "Вспышка недоступна") }
+        }
+    }
+
+    LaunchedEffect(uiState.focusVisible, uiState.focusPoint) {
+        if (uiState.focusVisible) {
+            delay(1_500)
+            viewModel.hideFocusIndicator()
         }
     }
 
@@ -133,21 +174,21 @@ fun CameraScreen(
     LaunchedEffect(hasPermissions, lifecycleOwner, previewSize) {
         if (!hasPermissions) {
             viewModel.setCameraReady(false)
-            imageCapture = null
+            cameraSession = null
             return@LaunchedEffect
         }
         if (previewSize.width == 0 || previewSize.height == 0) {
             return@LaunchedEffect
         }
         viewModel.setCameraReady(false)
-        imageCapture = null
+        cameraSession = null
         try {
-            val capture = CameraController.bindPreview(
+            val session = CameraController.bindPreview(
                 context = context,
                 lifecycleOwner = lifecycleOwner,
                 previewView = previewView,
             )
-            imageCapture = capture
+            cameraSession = session
             viewModel.setCameraReady(true)
         } catch (ex: Exception) {
             viewModel.setCameraReady(false)
@@ -164,7 +205,7 @@ fun CameraScreen(
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        containerColor = Color.Black,
+        containerColor = TimeshtampColors.cameraScaffold,
     ) { padding ->
         Box(
             modifier = Modifier
@@ -173,10 +214,37 @@ fun CameraScreen(
                 .onSizeChanged { previewSize = it },
         ) {
             if (hasPermissions) {
-                AndroidView(
-                    factory = { previewView },
-                    modifier = Modifier.fillMaxSize(),
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(uiState.isCameraReady, uiState.captureFeedback) {
+                            if (!uiState.isCameraReady || uiState.captureFeedback != CaptureFeedback.Ready) return@pointerInput
+                            detectTapGestures { offset ->
+                                val session = cameraSession ?: return@detectTapGestures
+                                runCatching {
+                                    CameraController.focusAt(previewView, session, offset.x, offset.y)
+                                }.onFailure { ex ->
+                                    scope.launch {
+                                        snackbar.showSnackbar(ex.message ?: "Фокус недоступен")
+                                    }
+                                }
+                                viewModel.showFocusAt(offset.x, offset.y)
+                            }
+                        },
+                ) {
+                    AndroidView(
+                        factory = { previewView },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    val focus = uiState.focusPoint
+                    if (focus != null) {
+                        FocusIndicator(
+                            xPx = focus.first,
+                            yPx = focus.second,
+                            visible = uiState.focusVisible,
+                        )
+                    }
+                }
             } else {
                 PermissionPrompt(
                     onRequest = { permissionLauncher.launch(requiredPermissions()) },
@@ -191,10 +259,10 @@ fun CameraScreen(
                 )
             }
 
-            val capture = imageCapture
+            val session = cameraSession
             if (
                 hasPermissions && uiState.isCameraReady &&
-                previewSize.width > 0 && capture != null
+                previewSize.width > 0 && session != null
             ) {
                 CameraStampOverlay(
                     text = uiState.stampText,
@@ -203,6 +271,33 @@ fun CameraScreen(
                     viewHeightPx = previewSize.height.toFloat(),
                     modifier = Modifier.fillMaxSize(),
                 )
+            }
+
+            if (hasPermissions && uiState.isCameraReady && cameraSession?.cameraInfo?.hasFlashUnit() == true) {
+                val flash = uiState.flashState
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(TimeshtampDimens.chipSpacing)
+                        .combinedClickable(
+                            onClick = { viewModel.cycleFlashMode() },
+                            onLongClick = { viewModel.toggleTorch() },
+                        )
+                        .padding(TimeshtampDimens.chipSpacing),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = when {
+                            flash.torchOn -> Icons.Outlined.FlashOn
+                            flash.captureMode == CaptureFlashMode.AUTO -> Icons.Outlined.FlashAuto
+                            flash.captureMode == CaptureFlashMode.ON -> Icons.Outlined.FlashOn
+                            else -> Icons.Outlined.FlashOff
+                        },
+                        contentDescription = "Вспышка",
+                        tint = TimeshtampColors.onMediaSurface,
+                    )
+                }
             }
 
             Column(
@@ -228,7 +323,7 @@ fun CameraScreen(
                         !hasPermissions -> {
                             Text(
                                 "Разрешите камеру для съёмки",
-                                color = Color.White.copy(alpha = 0.7f),
+                                color = TimeshtampColors.onMediaSurface.copy(alpha = 0.7f),
                                 textAlign = TextAlign.Center,
                             )
                         }
@@ -244,7 +339,7 @@ fun CameraScreen(
                             LargeFloatingActionButton(
                                 onClick = {
                                     if (isBusy) return@LargeFloatingActionButton
-                                    val capture = imageCapture
+                                    val capture = cameraSession?.imageCapture
                                     if (capture == null) {
                                         scope.launch {
                                             snackbar.showSnackbar("Камера ещё не готова")
@@ -264,15 +359,15 @@ fun CameraScreen(
                                 },
                                 shape = CircleShape,
                                 containerColor = when (feedback) {
-                                    CaptureFeedback.Saved -> Color(0xFF2E7D32)
+                                    CaptureFeedback.Saved -> TimeshtampColors.successCapture
                                     else -> MaterialTheme.colorScheme.primary
                                 },
-                                modifier = Modifier.size(76.dp),
+                                modifier = Modifier.size(TimeshtampDimens.fabSize),
                             ) {
                                 when (feedback) {
                                     CaptureFeedback.Saving -> {
                                         CircularProgressIndicator(
-                                            modifier = Modifier.size(30.dp),
+                                            modifier = Modifier.size(TimeshtampDimens.fabProgressSize),
                                             color = MaterialTheme.colorScheme.onPrimary,
                                             strokeWidth = 3.dp,
                                         )
@@ -281,14 +376,14 @@ fun CameraScreen(
                                         Icon(
                                             Icons.Default.Check,
                                             contentDescription = "Сохранено",
-                                            modifier = Modifier.size(34.dp),
+                                            modifier = Modifier.size(TimeshtampDimens.fabIconSize),
                                         )
                                     }
                                     CaptureFeedback.Ready -> {
                                         Icon(
                                             Icons.Default.CameraAlt,
                                             contentDescription = "Снять",
-                                            modifier = Modifier.size(34.dp),
+                                            modifier = Modifier.size(TimeshtampDimens.fabIconSize),
                                         )
                                     }
                                 }
@@ -333,13 +428,13 @@ private fun PermissionPrompt(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(TimeshtampDimens.emptyStatePadding),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = "Для съёмки нужен доступ к камере",
-            color = Color.White,
+            color = TimeshtampColors.onMediaSurface,
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyLarge,
         )

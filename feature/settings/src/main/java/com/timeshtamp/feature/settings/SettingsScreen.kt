@@ -46,7 +46,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import com.timeshtamp.core.ui.TimeshtampDimens
+import com.timeshtamp.core.domain.AppThemeMode
 import com.timeshtamp.core.domain.TimeOffsetLimits
 
 import com.timeshtamp.core.ui.components.TimeshtampScreenScaffold
@@ -74,7 +78,7 @@ fun SettingsScreen(
 ) {
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val regenerateState by viewModel.regenerateState.collectAsStateWithLifecycle()
 
     var showRegenerateConfirm by rememberSaveable { mutableStateOf(false) }
@@ -148,6 +152,35 @@ fun SettingsScreen(
     TimeshtampScreenScaffold(title = "Настройки") { padding ->
 
         TimeshtampScrollColumn(padding = padding) {
+
+            TimeshtampSectionCard {
+                Column(verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionInnerSpacing)) {
+                    TimeshtampSectionHeader(
+                        title = "Оформление",
+                        subtitle = "Тема интерфейса (камера и просмотр фото остаются тёмными)",
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        AppThemeMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = themeMode == mode,
+                                onClick = { viewModel.setThemeMode(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = AppThemeMode.entries.size,
+                                ),
+                            ) {
+                                Text(
+                                    when (mode) {
+                                        AppThemeMode.SYSTEM -> "Система"
+                                        AppThemeMode.LIGHT -> "Светлая"
+                                        AppThemeMode.DARK -> "Тёмная"
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             TimeshtampSectionCard {
 
@@ -270,19 +303,13 @@ fun SettingsScreen(
 
                     HorizontalDivider()
 
-                    ToggleRow(
-
-                        title = "Скрыть originals от галереи",
-
-                        checked = settings.hideOriginalsFromGallery,
-
-                        onChecked = { checked ->
-
-                            viewModel.update { it.copy(hideOriginalsFromGallery = checked, hideAllFromGallery = false) }
-
-                        },
-
+                    Text(
+                        "Originals (фото без штампа) всегда скрыты от системной галереи.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+
+                    HorizontalDivider()
 
                     ToggleRow(
 

@@ -3,7 +3,10 @@ package com.timeshtamp.feature.camera
 import android.content.Context
 import android.view.Surface
 import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -18,12 +21,18 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 
+data class CameraSession(
+    val imageCapture: ImageCapture,
+    val camera: Camera,
+    val cameraInfo: CameraInfo,
+)
+
 object CameraController {
     suspend fun bindPreview(
         context: Context,
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView,
-    ): ImageCapture {
+    ): CameraSession {
         val provider = context.getCameraProvider()
         val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
         val preview = Preview.Builder()
@@ -45,8 +54,32 @@ object CameraController {
             .addUseCase(imageCapture)
             .setViewPort(viewPort)
             .build()
-        provider.bindToLifecycle(lifecycleOwner, selector, useCaseGroup)
-        return imageCapture
+        val camera = provider.bindToLifecycle(lifecycleOwner, selector, useCaseGroup)
+        return CameraSession(
+            imageCapture = imageCapture,
+            camera = camera,
+            cameraInfo = camera.cameraInfo,
+        )
+    }
+
+    fun setFlashMode(imageCapture: ImageCapture, mode: Int) {
+        imageCapture.flashMode = mode
+    }
+
+    fun setTorchEnabled(session: CameraSession, enabled: Boolean) {
+        session.camera.cameraControl.enableTorch(enabled)
+    }
+
+    fun focusAt(
+        previewView: PreviewView,
+        session: CameraSession,
+        x: Float,
+        y: Float,
+    ) {
+        val factory = previewView.meteringPointFactory
+        val point = factory.createPoint(x, y)
+        val action = FocusMeteringAction.Builder(point).build()
+        session.camera.cameraControl.startFocusAndMetering(action)
     }
 
     private fun resolveBackCameraSelector(provider: ProcessCameraProvider): CameraSelector {

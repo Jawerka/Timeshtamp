@@ -2,52 +2,69 @@
 
 ## Назначение
 
-**Timeshtamp** — офлайн Android-приложение для штамповки даты/времени (`дд.мм.гггг чч:мм:сс`) на фото. **minSdk 30** (Android 11), без `INTERNET`.
+**Timeshtamp** — офлайн Android-приложение для штамповки даты/времени (`дд.мм.гггг чч:мм:сс`) на фото. **minSdk 30**, без `INTERNET`.
+
+См. также: [ROADMAP.md](ROADMAP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TESTING.md](docs/TESTING.md), [docs/UI_STYLE.md](docs/UI_STYLE.md).
+
+## Главный пайплайн
+
+```
+Camera / Batch / Share → PhotoProcessingService.processSingle
+  → originals + StampRenderer → stamped → Room → Gallery
+Gallery re-stamp → read original URI only → restamp (save-before-delete)
+```
+
+**Инварианты:**
+- Re-stamp **только** из `originalContentUri`
+- `restamp`: save new stamped → update Room → delete old stamped
+- Batch: ошибка одного файла не останавливает очередь
+- Originals `.nomedia` **всегда** (`StorageVisibilityManager.ensureOriginalsHidden`)
 
 ## Структура
 
 ```
-app/                 # MainActivity, NavHost, ShareReceiveActivity
-core/domain/         # Модели, TimeAdvance, StampFormat, валидация
+app/                 # MainActivity, NavHost, ShareReceiveActivity, Theme
+core/domain/         # Models, ProcessingError, TimeAdvance, AppThemeMode
 core/stamp/          # StampRenderer, BitmapUtils
-core/storage/        # MediaStore, Room, DataStore, PhotoProcessingService
-core/ui/             # TimeshtampDimens, общие Compose-компоненты
-feature/camera/      # CameraX + wheel pickers
-feature/gallery/     # Галерея + re-stamp
-feature/batch/       # Пакетный импорт
-feature/settings/    # Настройки смещения и .nomedia
-docs/                # ARCHITECTURE.md, TESTING.md, UI_STYLE.md
-scripts/             # ADB PowerShell скрипты
+core/storage/        # PhotoProcessingService, MediaStore, Room, DataStore
+core/ui/             # TimeshtampDimens, TimeshtampColors, shared Compose
+feature/camera/      # CameraController (flash/focus), CameraScreen
+feature/gallery/     # Gallery + viewer re-stamp
+feature/batch/       # Batch import
+feature/settings/    # Stamp style, theme, visibility
+docs/                # ARCHITECTURE, TESTING, UI_STYLE
+scripts/             # adb-install-debug.ps1
 ```
 
-## Окружение
+## Где писать код / тесты
 
-- JDK **17**
-- Android SDK API **34**
-- Сборка: `.\gradlew.bat assembleDebug`
-- Application ID: `com.timeshtamp.app`
+| Задача | Модуль | Тесты |
+|--------|--------|-------|
+| Штамп на bitmap | `core:stamp` | `StampLayoutCalculatorTest`, instrumented |
+| Pipeline | `core:storage` | `PhotoProcessingServiceTest`, `PhotoDaoTest` |
+| Viewfinder overlay | `feature:camera` | `CameraStampMapperTest` |
+| UI ViewModels | `feature:*` | `*ViewModelTest` |
+| Manifest / layout | `app` | `ProjectLayoutTest`, `RegressionKnownIssuesTest` |
 
-## Тесты
+## Отказоустойчивость
 
-```powershell
-.\gradlew.bat test
-.\gradlew.bat :core:stamp:connectedDebugAndroidTest
-.\scripts\adb-install-debug.ps1
-```
+- `PhotoProcessingService` → `Result<PhotoRecord>` + `ProcessingError.userMessage()`
+- OOM — пробрасывать; остальное — graceful snackbar/toast
+- Gallery/Batch: `isProcessing` / `try/finally` на batch
+- Camera flash/torch/focus — **только** через `CameraController`, не ломать ViewPort
 
-## Архитектурные правила
+## UI / Theme
 
-1. Бизнес-логика штамповки — только `core:stamp` и `PhotoProcessingService`
-2. UI — в `feature:*` и `app`, без прямой записи в MediaStore из Composable
-3. Re-stamp **всегда** из `originals/`, не с stamped-копии
-4. Ошибка одного файла в batch **не прерывает** очередь
-5. **Не добавлять** INTERNET, аналитику, облако
+- App theme: `app/ui/theme/` — light + dark, `AppThemeMode` в DataStore
+- Semantic colors: `core/ui/TimeshtampColors.kt`
+- Камера и gallery viewer — immersive dark (исключение из app theme)
+- Отступы: `TimeshtampDimens`, не magic numbers
 
 ## Хранилище
 
-- `DCIM/Timeshtamp/originals/` — бэкап без штампа
-- `DCIM/Timeshtamp/stamped/` — основные фото
-- `.nomedia` управляется `StorageVisibilityManager`
+- `DCIM/Timeshtamp/originals/` — backup, **всегда** `.nomedia`
+- `DCIM/Timeshtamp/stamped/` — видимые фото (если не hide-all)
+- Toggle «Скрыть всю папку Timeshtamp» → `.nomedia` на root
 
 ## Разрешения
 
@@ -55,22 +72,28 @@ scripts/             # ADB PowerShell скрипты
 
 Запрещено: `INTERNET`, `ACCESS_NETWORK_STATE`.
 
-## Типичные задачи
+## Команды
 
-| Задача | Где править |
-|--------|-------------|
-| Баг штампа | `core/stamp/StampRenderer.kt` + тест |
-| Путь DCIM | `core/storage/StoragePaths.kt` |
-| Камера | `feature/camera/` |
-| Share | `app/ShareReceiveActivity.kt` |
-| Настройки смещения | `feature/settings/`, DataStore keys |
-| UI / стиль экранов | `core/ui/`, `docs/UI_STYLE.md` |
+```powershell
+.\gradlew.bat assembleDebug
+.\gradlew.bat test
+.\gradlew.bat clean
+.\scripts\adb-install-debug.ps1
+```
+
+## Типичные ошибки агента
+
+- Штамп / MediaStore из Composable напрямую
+- Re-stamp со stamped URI
+- Добавление INTERNET «для удобства»
+- Flash/focus мимо `CameraController`
+- Отключение `.nomedia` на originals
 
 ## Чеклист перед коммитом
 
 - [ ] `.\gradlew.bat test` — OK
 - [ ] Нет INTERNET в merged manifest
-- [ ] AGENTS.md актуален при смене модулей/команд
+- [ ] Docs синхронизированы (README minSdk, ROADMAP при смене scope)
 
 ## Референс
 

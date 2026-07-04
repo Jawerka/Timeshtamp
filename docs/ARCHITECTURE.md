@@ -23,3 +23,11 @@
 ## Offline
 
 В манифесте нет `INTERNET`. Все операции локальные.
+
+## Обработка ошибок
+
+`PhotoProcessingService` возвращает `Result<PhotoRecord>`. Ошибки — sealed `ProcessingError` в `core:domain` с `userMessage()` для UI. Re-stamp: save-before-delete (старый stamped удаляется только после успешного save + Room update).
+
+## Originals visibility
+
+`.nomedia` на `originals/` применяется **всегда** (`ensureOriginalsHidden`). Опционально — root `.nomedia` при «Скрыть всю папку».

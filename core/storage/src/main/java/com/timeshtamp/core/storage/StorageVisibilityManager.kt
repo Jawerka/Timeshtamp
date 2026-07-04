@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.os.Build
 import android.provider.MediaStore
+import android.util.Log
 import com.timeshtamp.core.domain.StampSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -14,20 +15,30 @@ import javax.inject.Singleton
 class StorageVisibilityManager @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    fun apply(settings: StampSettings) {
-        runCatching {
-            val targets = NomediaPolicy.targetsFor(settings)
-            if (targets.nomediaOnRoot) {
+    fun ensureOriginalsHidden() {
+        try {
+            createNomedia(StoragePaths.ORIGINALS)
+        } catch (ex: Exception) {
+            Log.w(TAG, "Failed to ensure .nomedia on originals", ex)
+        }
+    }
+
+    fun applyRootVisibility(settings: StampSettings) {
+        try {
+            if (NomediaPolicy.targetsFor(settings).nomediaOnRoot) {
                 createNomedia(StoragePaths.ROOT)
             } else {
                 deleteNomedia(StoragePaths.ROOT)
             }
-            if (targets.nomediaOnOriginals) {
-                createNomedia(StoragePaths.ORIGINALS)
-            } else {
-                deleteNomedia(StoragePaths.ORIGINALS)
-            }
+        } catch (ex: Exception) {
+            Log.w(TAG, "Failed to apply root .nomedia visibility", ex)
         }
+    }
+
+    /** @deprecated Use [ensureOriginalsHidden] + [applyRootVisibility] */
+    fun apply(settings: StampSettings) {
+        ensureOriginalsHidden()
+        applyRootVisibility(settings)
     }
 
     private val collection: android.net.Uri
@@ -65,7 +76,8 @@ class StorageVisibilityManager @Inject constructor(
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
         }
-        val uri = context.contentResolver.insert(collection, values) ?: return
+        val uri = context.contentResolver.insert(collection, values)
+            ?: throw IllegalStateException("MediaStore insert failed for .nomedia in $relativeDir")
         try {
             context.contentResolver.openOutputStream(uri)?.use { /* empty marker file */ }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -85,5 +97,9 @@ class StorageVisibilityManager @Inject constructor(
             val uri = ContentUris.withAppendedId(collection, id)
             context.contentResolver.delete(uri, null, null)
         }
+    }
+
+    companion object {
+        private const val TAG = "StorageVisibility"
     }
 }

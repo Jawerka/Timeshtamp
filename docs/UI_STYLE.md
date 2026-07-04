@@ -4,7 +4,7 @@
 
 ## Принципы
 
-1. **Material 3** — базовая тема в `app/ui/theme/Theme.kt` (светлая схема, primary `#3D5AFE`).
+1. **Material 3** — `app/ui/theme/` (light + dark), настройка `AppThemeMode` в DataStore.
 2. **Один экран — один Scaffold** — внутри вкладки используйте `TimeshtampScreenScaffold`; внешний `NavigationBar` уже даёт нижний inset в `TimeshtampNavHost`.
 3. **Карточки для групп настроек** — связанные блоки оборачивайте в `TimeshtampSectionCard`, не оставляйте «висящий» текст на пустом фоне.
 4. **Прокрутка вместо пустого низа** — контентные экраны (импорт, настройки) через `TimeshtampScrollColumn`, не `Column(fillMaxSize)` без scroll.
@@ -100,7 +100,14 @@
 
 - Ошибки / удаление: `MaterialTheme.colorScheme.error`
 - Вторичный текст: `onSurfaceVariant`
-- Камера: чёрный фон scaffold, белый chrome
+- Media chrome (камера, viewer): `TimeshtampColors` (`onMediaSurface`, `mediaScrim`, `successCapture`)
+- Камера / viewer: чёрный scaffold — **не** следуют app light/dark theme
+
+## Тёмная тема
+
+- Настройки → «Оформление»: Система / Светлая / Тёмная
+- Контентные экраны (галерея, импорт, настройки) — `MaterialTheme.colorScheme`
+- Исключения: `CameraScreen`, `GalleryViewer` — фиксированный media-dark
 
 ## Чеклист для нового UI
 

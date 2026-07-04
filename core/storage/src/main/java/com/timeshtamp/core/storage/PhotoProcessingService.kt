@@ -7,20 +7,25 @@ import com.timeshtamp.core.domain.BatchResult
 import com.timeshtamp.core.domain.BatchValidator
 import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.PhotoSource
+import com.timeshtamp.core.domain.ProcessingError
+import com.timeshtamp.core.domain.ProcessingException
 import com.timeshtamp.core.domain.RegenerateProgress
 import com.timeshtamp.core.domain.RegenerateResult
 import com.timeshtamp.core.domain.StampAppearance
 import com.timeshtamp.core.domain.StampAppearanceMerger
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeAdvance
+import com.timeshtamp.core.domain.toProcessingError
+import com.timeshtamp.core.domain.userMessage
 import com.timeshtamp.core.stamp.BitmapUtils
 import com.timeshtamp.core.stamp.StampRenderer
 import com.timeshtamp.core.storage.prefs.SettingsRepository
-import kotlinx.coroutines.flow.first
+import java.io.IOException
 import java.time.LocalDateTime
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.first
 
 data class StampRequest(
     val sourceUri: Uri? = null,
@@ -39,44 +44,83 @@ class PhotoProcessingService @Inject constructor(
     private val visibilityManager: StorageVisibilityManager,
     private val settingsRepository: SettingsRepository,
 ) {
-    suspend fun processSingle(request: StampRequest): PhotoRecord {
+    suspend fun processSingle(request: StampRequest): Result<PhotoRecord> {
+        return try {
+            Result.success(processSingleInternal(request))
+        } catch (ex: OutOfMemoryError) {
+            throw ex
+        } catch (ex: ProcessingException) {
+            Result.failure(ex)
+        } catch (ex: IllegalArgumentException) {
+            Result.failure(ProcessingException(ex.toProcessingError()))
+        } catch (ex: IOException) {
+            Result.failure(ProcessingException(ProcessingError.StorageFailed))
+        } catch (ex: Exception) {
+            Result.failure(ProcessingException(ProcessingError.Unknown(ex)))
+        }
+    }
+
+    private suspend fun processSingleInternal(request: StampRequest): PhotoRecord {
+        if (request.sourceBytes == null && request.sourceUri == null) {
+            throw ProcessingException(ProcessingError.NoSource)
+        }
+
         val settings = settingsRepository.settings.first()
-        visibilityManager.apply(settings)
+        visibilityManager.ensureOriginalsHidden()
+        visibilityManager.applyRootVisibility(settings)
 
         val originalBytes = when {
             request.sourceBytes != null -> request.sourceBytes
             request.sourceUri != null -> mediaStoreStorage.openInputStream(request.sourceUri).readBytes()
-            else -> throw IllegalArgumentException("No image source")
+            else -> throw ProcessingException(ProcessingError.NoSource)
         }
 
         val displayBase = request.displayName ?: "${UUID.randomUUID()}.jpg"
         val originalName = "orig_$displayBase"
         val stampedName = request.displayName ?: "ts_${UUID.randomUUID()}.jpg"
 
-        val originalSaved = mediaStoreStorage.saveBytes(
-            bytes = originalBytes,
-            relativeDir = request.originalDir,
-            displayName = originalName,
-        )
-
-        val bitmap = when {
-            request.sourceBytes != null -> BitmapUtils.decodeWithExifRotation(request.sourceBytes)
-            request.sourceUri != null -> mediaStoreStorage.openInputStream(request.sourceUri).use {
-                BitmapUtils.decodeWithExifRotation(it)
-            }
-            else -> throw IllegalArgumentException("No image source")
+        val originalSaved = try {
+            mediaStoreStorage.saveBytes(
+                bytes = originalBytes,
+                relativeDir = request.originalDir,
+                displayName = originalName,
+            )
+        } catch (ex: Exception) {
+            throw ProcessingException(ProcessingError.StorageFailed)
         }
+
+        val bitmap = try {
+            when {
+                request.sourceBytes != null -> BitmapUtils.decodeWithExifRotation(request.sourceBytes)
+                request.sourceUri != null -> mediaStoreStorage.openInputStream(request.sourceUri).use {
+                    BitmapUtils.decodeWithExifRotation(it)
+                }
+                else -> throw ProcessingException(ProcessingError.NoSource)
+            }
+        } catch (ex: ProcessingException) {
+            throw ex
+        } catch (_: IllegalArgumentException) {
+            throw ProcessingException(ProcessingError.DecodeFailed)
+        }
+
         val stampedBitmap = StampRenderer.render(bitmap, request.dateTime, settings.appearance)
         if (stampedBitmap != bitmap) bitmap.recycle()
 
-        val stampedBytes = BitmapUtils.compressJpeg(stampedBitmap)
-        stampedBitmap.recycle()
+        val stampedBytes = try {
+            BitmapUtils.compressJpeg(stampedBitmap)
+        } finally {
+            stampedBitmap.recycle()
+        }
 
-        val stampedSaved = mediaStoreStorage.saveBytes(
-            bytes = stampedBytes,
-            relativeDir = request.stampedDir,
-            displayName = stampedName,
-        )
+        val stampedSaved = try {
+            mediaStoreStorage.saveBytes(
+                bytes = stampedBytes,
+                relativeDir = request.stampedDir,
+                displayName = stampedName,
+            )
+        } catch (ex: Exception) {
+            throw ProcessingException(ProcessingError.StorageFailed)
+        }
 
         val record = PhotoRecord(
             id = UUID.randomUUID().toString(),
@@ -89,7 +133,11 @@ class PhotoProcessingService @Inject constructor(
             createdAtMs = System.currentTimeMillis(),
             stampAppearance = settings.appearance,
         )
-        photoRepository.save(record)
+        try {
+            photoRepository.save(record)
+        } catch (ex: Exception) {
+            throw ProcessingException(ProcessingError.StorageFailed)
+        }
         return record
     }
 
@@ -97,26 +145,54 @@ class PhotoProcessingService @Inject constructor(
         photoId: String,
         newDateTime: LocalDateTime,
         appearance: StampAppearance? = null,
+    ): Result<PhotoRecord> {
+        return try {
+            Result.success(restampInternal(photoId, newDateTime, appearance))
+        } catch (ex: OutOfMemoryError) {
+            throw ex
+        } catch (ex: ProcessingException) {
+            Result.failure(ex)
+        } catch (ex: IllegalArgumentException) {
+            Result.failure(ProcessingException(ex.toProcessingError()))
+        } catch (ex: IOException) {
+            Result.failure(ProcessingException(ProcessingError.StorageFailed))
+        } catch (ex: Exception) {
+            Result.failure(ProcessingException(ProcessingError.Unknown(ex)))
+        }
+    }
+
+    private suspend fun restampInternal(
+        photoId: String,
+        newDateTime: LocalDateTime,
+        appearance: StampAppearance?,
     ): PhotoRecord {
         val existing = photoRepository.getPhoto(photoId)
-            ?: throw IllegalArgumentException("Photo not found")
+            ?: throw ProcessingException(ProcessingError.NotFound)
         val originalUri = Uri.parse(existing.originalContentUri)
         val settings = settingsRepository.settings.first()
         val renderAppearance = resolveAppearance(existing.stampAppearance, settings, appearance)
+        val oldStampedUri = Uri.parse(existing.stampedContentUri)
 
-        mediaStoreStorage.openInputStream(originalUri).use { input ->
-            val bitmap = BitmapUtils.decodeWithExifRotation(input)
+        return mediaStoreStorage.openInputStream(originalUri).use { input ->
+            val bitmap = try {
+                BitmapUtils.decodeWithExifRotation(input)
+            } catch (_: IllegalArgumentException) {
+                throw ProcessingException(ProcessingError.DecodeFailed)
+            }
             val stamped = StampRenderer.render(bitmap, newDateTime, renderAppearance)
             if (stamped != bitmap) bitmap.recycle()
             val bytes = BitmapUtils.compressJpeg(stamped)
             stamped.recycle()
 
-            mediaStoreStorage.delete(Uri.parse(existing.stampedContentUri))
-            val stampedSaved = mediaStoreStorage.saveBytes(
-                bytes = bytes,
-                relativeDir = StoragePaths.STAMPED,
-                displayName = existing.stampedRelativePath.substringAfterLast('/'),
-            )
+            val stampedSaved = try {
+                mediaStoreStorage.saveBytes(
+                    bytes = bytes,
+                    relativeDir = StoragePaths.STAMPED,
+                    displayName = existing.stampedRelativePath.substringAfterLast('/'),
+                )
+            } catch (ex: Exception) {
+                throw ProcessingException(ProcessingError.StorageFailed)
+            }
 
             val updated = existing.copy(
                 stampedContentUri = stampedSaved.uri.toString(),
@@ -124,8 +200,17 @@ class PhotoProcessingService @Inject constructor(
                 appliedTimestampMs = TimeAdvance.toEpochMillis(newDateTime),
                 stampAppearance = renderAppearance,
             )
-            photoRepository.save(updated)
-            return updated
+            try {
+                photoRepository.save(updated)
+            } catch (ex: Exception) {
+                runCatching { mediaStoreStorage.delete(stampedSaved.uri) }
+                throw ProcessingException(ProcessingError.StorageFailed)
+            }
+
+            if (oldStampedUri.toString() != stampedSaved.uri.toString()) {
+                runCatching { mediaStoreStorage.delete(oldStampedUri) }
+            }
+            updated
         }
     }
 
@@ -146,7 +231,8 @@ class PhotoProcessingService @Inject constructor(
         val (ok, error) = BatchValidator.validate(uris.size, uris.size)
         if (!ok) return BatchResult(aborted = true, abortReason = error)
 
-        visibilityManager.apply(settings)
+        visibilityManager.ensureOriginalsHidden()
+        visibilityManager.applyRootVisibility(settings)
         var current = if (settings.randomizeSeconds) {
             TimeAdvance.randomizeSeconds(baseDateTime)
         } else {
@@ -160,25 +246,25 @@ class PhotoProcessingService @Inject constructor(
                 sourceUri = uri.toString(),
                 timestampMs = TimeAdvance.toEpochMillis(current),
             )
-            try {
-                val record = processSingle(
-                    StampRequest(
-                        sourceUri = uri,
-                        dateTime = current,
-                        source = source,
-                        originalDir = StoragePaths.IMPORTED_ORIGINALS,
-                        displayName = "%02d.jpg".format(seq++),
-                    ),
-                )
-                items.add(
-                    item.copy(
-                        success = true,
-                        outputPath = record.stampedRelativePath,
-                    ),
-                )
-            } catch (ex: Exception) {
-                items.add(item.copy(error = ex.message ?: "Ошибка обработки"))
-            }
+            val outcome = processSingle(
+                StampRequest(
+                    sourceUri = uri,
+                    dateTime = current,
+                    source = source,
+                    originalDir = StoragePaths.IMPORTED_ORIGINALS,
+                    displayName = "%02d.jpg".format(seq++),
+                ),
+            )
+            items.add(
+                outcome.fold(
+                    onSuccess = { record ->
+                        item.copy(success = true, outputPath = record.stampedRelativePath)
+                    },
+                    onFailure = { ex ->
+                        item.copy(error = ex.toProcessingError().userMessage())
+                    },
+                ),
+            )
             onProgress(index + 1, uris.size, items.last())
             if (index < uris.lastIndex) {
                 current = TimeAdvance.advance(
@@ -206,7 +292,8 @@ class PhotoProcessingService @Inject constructor(
     ): RegenerateResult {
         val photos = photoRepository.getAllPhotos()
         val settings = settingsRepository.settings.first()
-        visibilityManager.apply(settings)
+        visibilityManager.ensureOriginalsHidden()
+        visibilityManager.applyRootVisibility(settings)
 
         var successCount = 0
         var failureCount = 0
@@ -217,11 +304,11 @@ class PhotoProcessingService @Inject constructor(
                 cancelled = true
                 break
             }
-            try {
-                val dateTime = TimeAdvance.fromEpochMillis(photo.appliedTimestampMs)
-                restamp(photo.id, dateTime, settings.appearance)
+            val dateTime = TimeAdvance.fromEpochMillis(photo.appliedTimestampMs)
+            val outcome = restamp(photo.id, dateTime, settings.appearance)
+            if (outcome.isSuccess) {
                 successCount++
-            } catch (_: Exception) {
+            } else {
                 failureCount++
             }
             onProgress(RegenerateProgress(current = index + 1, total = photos.size, photoId = photo.id))

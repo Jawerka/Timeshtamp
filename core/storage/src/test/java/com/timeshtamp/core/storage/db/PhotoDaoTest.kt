@@ -1,0 +1,74 @@
+package com.timeshtamp.core.storage.db
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.timeshtamp.core.domain.PhotoRecord
+import com.timeshtamp.core.domain.PhotoSource
+import com.timeshtamp.core.domain.TimeAdvance
+import java.time.LocalDateTime
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30])
+class PhotoDaoTest {
+    private lateinit var db: TimeshtampDatabase
+    private lateinit var dao: PhotoDao
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(context, TimeshtampDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        dao = db.photoDao()
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun upsertAndGetById_roundTrip() = runTest {
+        val record = sampleRecord("one")
+        dao.upsert(record.toEntity())
+        val loaded = dao.getById("one")?.toRecord()
+        assertEquals(record.id, loaded?.id)
+        assertEquals(record.stampedContentUri, loaded?.stampedContentUri)
+    }
+
+    @Test
+    fun getAll_sortedByCreatedAtDesc() = runTest {
+        dao.upsert(sampleRecord("old", createdAtMs = 1L).toEntity())
+        dao.upsert(sampleRecord("new", createdAtMs = 2L).toEntity())
+        val all = dao.getAll()
+        assertEquals("new", all.first().id)
+    }
+
+    @Test
+    fun deleteById_removesRecord() = runTest {
+        dao.upsert(sampleRecord("gone").toEntity())
+        dao.deleteById("gone")
+        assertNull(dao.getById("gone"))
+    }
+
+    private fun sampleRecord(id: String, createdAtMs: Long = 100L) = PhotoRecord(
+        id = id,
+        originalRelativePath = "orig/$id.jpg",
+        stampedRelativePath = "stamped/$id.jpg",
+        originalContentUri = "content://orig/$id",
+        stampedContentUri = "content://stamped/$id",
+        appliedTimestampMs = TimeAdvance.toEpochMillis(LocalDateTime.of(2026, 1, 1, 0, 0, 0)),
+        source = PhotoSource.CAMERA,
+        createdAtMs = createdAtMs,
+    )
+}

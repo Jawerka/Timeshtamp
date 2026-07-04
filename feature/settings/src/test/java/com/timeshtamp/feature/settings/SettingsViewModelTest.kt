@@ -1,5 +1,6 @@
 package com.timeshtamp.feature.settings
 
+import com.timeshtamp.core.domain.AppThemeMode
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.storage.PhotoProcessingService
 import com.timeshtamp.core.storage.StorageVisibilityManager
@@ -8,7 +9,6 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +35,7 @@ class SettingsViewModelTest {
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         every { settingsRepository.settings } returns settingsFlow
+        every { settingsRepository.themeMode } returns kotlinx.coroutines.flow.flowOf(AppThemeMode.SYSTEM)
         coEvery { settingsRepository.updateSettings(any()) } answers {
             val transform = arg<(StampSettings) -> StampSettings>(0)
             settingsFlow.value = transform(settingsFlow.value)
@@ -53,7 +54,8 @@ class SettingsViewModelTest {
         advanceUntilIdle()
 
         coVerify { settingsRepository.updateSettings(any()) }
-        verify { visibilityManager.apply(match { it.hideAllFromGallery }) }
+        coVerify { visibilityManager.ensureOriginalsHidden() }
+        coVerify { visibilityManager.applyRootVisibility(match { it.hideAllFromGallery }) }
         assertTrue(settingsFlow.value.hideAllFromGallery)
     }
 }

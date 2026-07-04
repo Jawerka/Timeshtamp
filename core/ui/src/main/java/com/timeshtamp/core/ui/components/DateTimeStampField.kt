@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import com.timeshtamp.core.ui.TimeshtampColors
 import com.timeshtamp.core.ui.TimeshtampDimens
 
 enum class DateTimeFieldStyle {
@@ -36,7 +37,7 @@ fun DateTimeStampField(
     enabled: Boolean = true,
     style: DateTimeFieldStyle = DateTimeFieldStyle.Standard,
 ) {
-    val overlayColors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+    val overlayColors = ButtonDefaults.outlinedButtonColors(contentColor = TimeshtampColors.onMediaSurface)
 
     Column(
         modifier = modifier,

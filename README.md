@@ -2,7 +2,7 @@
 
 Офлайн Android-приложение для нанесения штампа даты/времени на фотографии.
 
-- **minSdk 24** (Android 7.0)
+- **minSdk 30** (Android 11)
 - Камера с живым оверлеем и колёсами даты/времени
 - Галерея приложения с re-stamp из оригинала
 - Импорт и Share Intent
@@ -30,4 +30,4 @@ cd D:\Documents\Projects\apps\apk\Timeshtamp
 .\scripts\adb-install-debug.ps1
 ```
 
-См. [docs/TESTING.md](docs/TESTING.md) и [AGENTS.md](AGENTS.md).
+См. [docs/TESTING.md](docs/TESTING.md), [AGENTS.md](AGENTS.md) и [ROADMAP.md](ROADMAP.md).

@@ -3,13 +3,18 @@
 ## Unit-тесты (JVM)
 
 ```powershell
-.\gradlew.bat :core:domain:test
+.\gradlew.bat test
 .\gradlew.bat :core:storage:test
+.\gradlew.bat :feature:camera:test
 ```
+
+Ключевые классы: `PhotoProcessingServiceTest`, `PhotoDaoTest`, `NomediaPolicyTest`, `BitmapUtilsTest`, `CameraStampMapperTest`, `CameraViewModelTest`.
+
+**minSdk 30** — instrumented matrix: API 30 / 34.
 
 ## Instrumented
 
-Эмулятор API 24 / 29 / 34:
+Эмулятор API 30 / 34:
 
 ```powershell
 adb devices

@@ -2,34 +2,32 @@ package com.timeshtamp.core.storage
 
 import com.timeshtamp.core.domain.StampSettings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Regression: .nomedia must be created via MediaStore policy branches,
- * not conflating hide-all vs hide-originals (Operation not permitted fix).
- */
 class NomediaPolicyTest {
     @Test
-    fun hideAll_nomediaOnRootOnly() {
+    fun hideAll_nomediaOnRootAndOriginalsAlways() {
         val targets = NomediaPolicy.targetsFor(
-            StampSettings(hideAllFromGallery = true, hideOriginalsFromGallery = true),
+            StampSettings(hideAllFromGallery = true, hideOriginalsFromGallery = false),
         )
-        assertEquals(NomediaTargets(nomediaOnRoot = true, nomediaOnOriginals = false), targets)
+        assertEquals(NomediaTargets(nomediaOnRoot = true, nomediaOnOriginals = true), targets)
     }
 
     @Test
-    fun hideOriginalsOnly_nomediaOnOriginalsOnly() {
+    fun hideOriginalsSettingIgnored_originalsAlwaysHidden() {
         val targets = NomediaPolicy.targetsFor(
-            StampSettings(hideAllFromGallery = false, hideOriginalsFromGallery = true),
+            StampSettings(hideAllFromGallery = false, hideOriginalsFromGallery = false),
         )
         assertEquals(NomediaTargets(nomediaOnRoot = false, nomediaOnOriginals = true), targets)
     }
 
     @Test
-    fun showAll_noNomedia() {
+    fun hideAllOnly_rootMarkerWhenHideAll() {
         val targets = NomediaPolicy.targetsFor(
-            StampSettings(hideAllFromGallery = false, hideOriginalsFromGallery = false),
+            StampSettings(hideAllFromGallery = false, hideOriginalsFromGallery = true),
         )
-        assertEquals(NomediaTargets(nomediaOnRoot = false, nomediaOnOriginals = false), targets)
+        assertTrue(targets.nomediaOnOriginals)
+        assertEquals(false, targets.nomediaOnRoot)
     }
 }

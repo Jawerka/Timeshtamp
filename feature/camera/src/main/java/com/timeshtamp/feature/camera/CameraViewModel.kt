@@ -6,6 +6,8 @@ import com.timeshtamp.core.domain.PhotoSource
 import com.timeshtamp.core.domain.StampFormat
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeAdvance
+import com.timeshtamp.core.domain.toProcessingError
+import com.timeshtamp.core.domain.userMessage
 import com.timeshtamp.core.storage.PhotoProcessingService
 import com.timeshtamp.core.storage.StampRequest
 import com.timeshtamp.core.storage.prefs.SettingsRepository
@@ -29,11 +31,25 @@ enum class CaptureFeedback {
     Saved,
 }
 
+enum class CaptureFlashMode {
+    OFF,
+    AUTO,
+    ON,
+}
+
+data class FlashUiState(
+    val captureMode: CaptureFlashMode = CaptureFlashMode.OFF,
+    val torchOn: Boolean = false,
+)
+
 data class CameraUiState(
     val dateTime: LocalDateTime = LocalDateTime.now(),
     val stampText: String = StampFormat.format(LocalDateTime.now()),
     val captureFeedback: CaptureFeedback = CaptureFeedback.Ready,
     val isCameraReady: Boolean = false,
+    val flashState: FlashUiState = FlashUiState(),
+    val focusPoint: Pair<Float, Float>? = null,
+    val focusVisible: Boolean = false,
     val message: String? = null,
     val showTimeSheet: Boolean = false,
     val showDateSheet: Boolean = false,
@@ -54,6 +70,37 @@ class CameraViewModel @Inject constructor(
     )
 
     fun setCameraReady(ready: Boolean) = _uiState.update { it.copy(isCameraReady = ready) }
+
+    fun cycleFlashMode() {
+        _uiState.update { state ->
+            val next = when (state.flashState.captureMode) {
+                CaptureFlashMode.OFF -> CaptureFlashMode.AUTO
+                CaptureFlashMode.AUTO -> CaptureFlashMode.ON
+                CaptureFlashMode.ON -> CaptureFlashMode.OFF
+            }
+            state.copy(flashState = FlashUiState(captureMode = next, torchOn = false))
+        }
+    }
+
+    fun toggleTorch() {
+        _uiState.update { state ->
+            val torchOn = !state.flashState.torchOn
+            state.copy(
+                flashState = FlashUiState(
+                    captureMode = if (torchOn) CaptureFlashMode.OFF else state.flashState.captureMode,
+                    torchOn = torchOn,
+                ),
+            )
+        }
+    }
+
+    fun showFocusAt(x: Float, y: Float) {
+        _uiState.update { it.copy(focusPoint = x to y, focusVisible = true) }
+    }
+
+    fun hideFocusIndicator() {
+        _uiState.update { it.copy(focusVisible = false) }
+    }
 
     fun openTimeSheet() = _uiState.update { it.copy(showTimeSheet = true) }
     fun openDateSheet() = _uiState.update { it.copy(showDateSheet = true) }
@@ -84,7 +131,7 @@ class CameraViewModel @Inject constructor(
             try {
                 if (jpegBytes.isEmpty()) throw IllegalArgumentException("Пустой снимок")
                 val current = _uiState.value.dateTime
-                photoProcessingService.processSingle(
+                val outcome = photoProcessingService.processSingle(
                     StampRequest(
                         sourceBytes = jpegBytes,
                         dateTime = current,
@@ -92,28 +139,40 @@ class CameraViewModel @Inject constructor(
                         displayName = "cam_${System.currentTimeMillis()}.jpg",
                     ),
                 )
-                val prefs = settingsRepository.settings.first()
-                val next = TimeAdvance.advance(
-                    current = current,
-                    minSeconds = prefs.offsetMinSeconds,
-                    maxSeconds = prefs.offsetMaxSeconds,
-                    randomizeSeconds = prefs.randomizeSeconds,
+                outcome.fold(
+                    onSuccess = {
+                        val prefs = settingsRepository.settings.first()
+                        val next = TimeAdvance.advance(
+                            current = current,
+                            minSeconds = prefs.offsetMinSeconds,
+                            maxSeconds = prefs.offsetMaxSeconds,
+                            randomizeSeconds = prefs.randomizeSeconds,
+                        )
+                        _uiState.update {
+                            it.copy(
+                                captureFeedback = CaptureFeedback.Saved,
+                                dateTime = next,
+                                stampText = StampFormat.format(next),
+                            )
+                        }
+                        delay(1_400)
+                        _uiState.update {
+                            if (it.captureFeedback == CaptureFeedback.Saved) {
+                                it.copy(captureFeedback = CaptureFeedback.Ready)
+                            } else {
+                                it
+                            }
+                        }
+                    },
+                    onFailure = { ex ->
+                        _uiState.update {
+                            it.copy(
+                                captureFeedback = CaptureFeedback.Ready,
+                                message = ex.toProcessingError().userMessage(),
+                            )
+                        }
+                    },
                 )
-                _uiState.update {
-                    it.copy(
-                        captureFeedback = CaptureFeedback.Saved,
-                        dateTime = next,
-                        stampText = StampFormat.format(next),
-                    )
-                }
-                delay(1_400)
-                _uiState.update {
-                    if (it.captureFeedback == CaptureFeedback.Saved) {
-                        it.copy(captureFeedback = CaptureFeedback.Ready)
-                    } else {
-                        it
-                    }
-                }
             } catch (ex: Exception) {
                 _uiState.update {
                     it.copy(

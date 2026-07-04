@@ -152,7 +152,7 @@ class GalleryViewModelTest {
     fun restamp_closesSheetOnSuccess() = runTest {
         viewModel.openViewer(photoA)
         viewModel.openDateTimeSheet()
-        coEvery { photoProcessingService.restamp(photoA.id, any(), any()) } returns photoA
+        coEvery { photoProcessingService.restamp(photoA.id, any(), any()) } returns Result.success(photoA)
 
         viewModel.restamp(1, 2, 3, 4, 5, 2026)
         advanceUntilIdle()

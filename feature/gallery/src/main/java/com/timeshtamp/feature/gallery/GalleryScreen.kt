@@ -205,6 +205,7 @@ fun GalleryScreen(
             showStampStyleSheet = uiState.showStampStyleSheet,
             stampStyleDraft = uiState.stampStyleDraft,
             showDeleteDialog = uiState.showDeleteDialog,
+            isProcessing = uiState.isProcessing,
             onIndexChanged = viewModel::setViewerIndex,
             onToggleChrome = viewModel::toggleChrome,
             onClose = viewModel::closeViewer,

@@ -58,6 +58,8 @@ import coil.request.ImageRequest
 import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.PhotoSource
 import com.timeshtamp.core.domain.StampAppearance
+import com.timeshtamp.core.ui.TimeshtampColors
+import com.timeshtamp.core.ui.TimeshtampDimens
 import com.timeshtamp.core.domain.StampFormat
 import com.timeshtamp.core.domain.TimeAdvance
 import com.timeshtamp.feature.camera.ui.DateWheelSheet
@@ -81,6 +83,7 @@ fun GalleryViewer(
     showStampStyleSheet: Boolean,
     stampStyleDraft: StampAppearance?,
     showDeleteDialog: Boolean,
+    isProcessing: Boolean = false,
     onIndexChanged: (Int) -> Unit,
     onToggleChrome: () -> Unit,
     onClose: () -> Unit,
@@ -169,6 +172,7 @@ fun GalleryViewer(
                 ViewerTopBar(
                     index = pagerState.currentPage,
                     total = photos.size,
+                    actionsEnabled = !isProcessing,
                     onClose = onClose,
                     onShare = onShare,
                     onOpenDateTime = onOpenDateTime,
@@ -335,6 +339,7 @@ private fun ViewerStampStyleOverlay(
 private fun ViewerTopBar(
     index: Int,
     total: Int,
+    actionsEnabled: Boolean,
     onClose: () -> Unit,
     onShare: () -> Unit,
     onOpenDateTime: () -> Unit,
@@ -346,7 +351,7 @@ private fun ViewerTopBar(
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
+                    colors = listOf(TimeshtampColors.mediaScrim, Color.Transparent),
                 ),
             )
             .statusBarsPadding(),
@@ -354,19 +359,22 @@ private fun ViewerTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                .padding(
+                    horizontal = TimeshtampDimens.chipSpacing,
+                    vertical = TimeshtampDimens.chipSpacing,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onClose) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Назад",
-                    tint = Color.White,
+                    tint = TimeshtampColors.mediaOnScrim,
                 )
             }
             Text(
                 text = "${index + 1} / $total",
-                color = Color.White,
+                color = TimeshtampColors.mediaOnScrim,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
@@ -375,32 +383,32 @@ private fun ViewerTopBar(
                     .weight(1f)
                     .padding(horizontal = 4.dp),
             )
-            IconButton(onClick = onOpenDateTime) {
+            IconButton(onClick = onOpenDateTime, enabled = actionsEnabled) {
                 Icon(
                     Icons.Outlined.EditCalendar,
                     contentDescription = "Дата и время",
-                    tint = Color.White,
+                    tint = TimeshtampColors.mediaOnScrim,
                 )
             }
-            IconButton(onClick = onOpenStampStyle) {
+            IconButton(onClick = onOpenStampStyle, enabled = actionsEnabled) {
                 Icon(
                     Icons.Outlined.Palette,
                     contentDescription = "Стиль штампа",
-                    tint = Color.White,
+                    tint = TimeshtampColors.mediaOnScrim,
                 )
             }
-            IconButton(onClick = onShare) {
+            IconButton(onClick = onShare, enabled = actionsEnabled) {
                 Icon(
                     Icons.Outlined.Share,
                     contentDescription = "Поделиться",
-                    tint = Color.White,
+                    tint = TimeshtampColors.mediaOnScrim,
                 )
             }
-            IconButton(onClick = onOpenDelete) {
+            IconButton(onClick = onOpenDelete, enabled = actionsEnabled) {
                 Icon(
                     Icons.Outlined.Delete,
                     contentDescription = "Удалить",
-                    tint = Color.White,
+                    tint = TimeshtampColors.mediaOnScrim,
                 )
             }
         }
