@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
 
 permissions:
   contents: write
@@ -16,10 +22,13 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -54,16 +63,32 @@ jobs:
       - name: Build release APK
         run: ./gradlew assembleRelease --stacktrace
 
-      - name: Rename APK
+      - name: Package release APK
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          cp app/build/outputs/apk/release/app-release.apk "Timeshtamp-${VERSION}.apk"
+          VERSION="${RELEASE_TAG#v}"
+          APK="$(find app/build/outputs/apk/release -name '*.apk' -type f | head -n1)"
+          if [ -z "$APK" ]; then
+            echo "Release APK not found under app/build/outputs/apk/release"
+            exit 1
+          fi
+          OUT="Timeshtamp-${VERSION}.apk"
+          cp "$APK" "$OUT"
+          echo "RELEASE_APK=$OUT" >> "$GITHUB_ENV"
+          ls -la "$OUT"
+
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Timeshtamp-${{ env.RELEASE_TAG }}
+          path: ${{ env.RELEASE_APK }}
+          if-no-files-found: error
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Timeshtamp ${{ github.ref_name }}
-          files: Timeshtamp-*.apk
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Timeshtamp ${{ env.RELEASE_TAG }}
+          files: ${{ env.RELEASE_APK }}
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
