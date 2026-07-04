@@ -1,0 +1,51 @@
+package com.timeshtamp.core.storage.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.preferencesDataStore
+import com.timeshtamp.core.domain.StampSettings
+import com.timeshtamp.core.domain.TimeOffsetLimits
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import javax.inject.Inject
+import javax.inject.Singleton
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "timeshtamp_settings")
+
+@Singleton
+class SettingsRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
+    val settings: Flow<StampSettings> = context.dataStore.data.map { prefs ->
+        readStampSettings(prefs)
+    }
+
+    val onboardingDone: Flow<Boolean> = context.dataStore.data.map {
+        it[SettingsRepositoryKeys.onboardingDone] ?: false
+    }
+
+    suspend fun updateSettings(transform: (StampSettings) -> StampSettings) {
+        context.dataStore.edit { prefs ->
+            val current = readStampSettings(prefs)
+            val updated = transform(current)
+            val (offsetMinSeconds, offsetMaxSeconds) = TimeOffsetLimits.normalize(
+                updated.offsetMinSeconds,
+                updated.offsetMaxSeconds,
+            )
+            prefs[SettingsRepositoryKeys.offsetMinSeconds] = offsetMinSeconds
+            prefs[SettingsRepositoryKeys.offsetMaxSeconds] = offsetMaxSeconds
+            prefs[SettingsRepositoryKeys.randomizeSeconds] = updated.randomizeSeconds
+            prefs[SettingsRepositoryKeys.hideOriginals] = updated.hideOriginalsFromGallery
+            prefs[SettingsRepositoryKeys.hideAll] = updated.hideAllFromGallery
+            prefs[SettingsRepositoryKeys.syncExif] = updated.syncExifDateTime
+            writeAppearance(prefs, updated.appearance)
+        }
+    }
+
+    suspend fun setOnboardingDone() {
+        context.dataStore.edit { it[SettingsRepositoryKeys.onboardingDone] = true }
+    }
+}

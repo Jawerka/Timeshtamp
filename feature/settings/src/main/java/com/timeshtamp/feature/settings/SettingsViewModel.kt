@@ -1,0 +1,110 @@
+package com.timeshtamp.feature.settings
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.timeshtamp.core.domain.RegenerateResult
+import com.timeshtamp.core.domain.StampSettings
+import com.timeshtamp.core.storage.PhotoProcessingService
+import com.timeshtamp.core.storage.StorageVisibilityManager
+import com.timeshtamp.core.storage.prefs.SettingsRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class RegenerateUiState(
+    val running: Boolean = false,
+    val current: Int = 0,
+    val total: Int = 0,
+    val successCount: Int = 0,
+    val failureCount: Int = 0,
+    val finished: Boolean = false,
+    val cancelled: Boolean = false,
+    val message: String? = null,
+) {
+    val progress: Float
+        get() = if (total == 0) 0f else current.toFloat() / total.toFloat()
+}
+
+@HiltViewModel
+class SettingsViewModel @Inject constructor(
+    private val settingsRepository: SettingsRepository,
+    private val visibilityManager: StorageVisibilityManager,
+    private val photoProcessingService: PhotoProcessingService,
+) : ViewModel() {
+    val settings: StateFlow<StampSettings> = settingsRepository.settings.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = StampSettings(),
+    )
+
+    private val _regenerateState = MutableStateFlow(RegenerateUiState())
+    val regenerateState: StateFlow<RegenerateUiState> = _regenerateState.asStateFlow()
+
+    private var regenerateJob: Job? = null
+
+    fun update(transform: (StampSettings) -> StampSettings) {
+        viewModelScope.launch {
+            settingsRepository.updateSettings(transform)
+            visibilityManager.apply(settingsRepository.settings.first())
+        }
+    }
+
+    fun startRegenerateAll() {
+        if (_regenerateState.value.running) return
+        regenerateJob = viewModelScope.launch {
+            _regenerateState.value = RegenerateUiState(running = true)
+            val result = photoProcessingService.regenerateAllStamps(
+                shouldContinue = { isActive },
+                onProgress = { progress ->
+                    _regenerateState.update {
+                        it.copy(
+                            running = true,
+                            current = progress.current,
+                            total = progress.total,
+                        )
+                    }
+                },
+            )
+            _regenerateState.value = RegenerateUiState(
+                running = false,
+                current = result.total,
+                total = result.total,
+                successCount = result.successCount,
+                failureCount = result.failureCount,
+                finished = true,
+                cancelled = result.cancelled,
+                message = buildRegenerateMessage(result),
+            )
+        }
+    }
+
+    fun cancelRegenerate() {
+        regenerateJob?.cancel()
+        regenerateJob = null
+        _regenerateState.update {
+            it.copy(running = false, cancelled = true, message = "Перегенерация отменена")
+        }
+    }
+
+    fun dismissRegenerateResult() {
+        _regenerateState.value = RegenerateUiState()
+    }
+
+    private fun buildRegenerateMessage(result: RegenerateResult): String {
+        if (result.total == 0) return "В галерее нет фото для обработки"
+        return when {
+            result.cancelled -> "Отменено: обработано ${result.successCount} из ${result.total}"
+            result.failureCount == 0 -> "Готово: обновлено ${result.successCount} фото"
+            else -> "Готово: ${result.successCount} успешно, ${result.failureCount} с ошибкой"
+        }
+    }
+}

@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Timeshtamp</string>
+    <string name="share_title">Штамп в Timeshtamp</string>
+    <string name="onboarding_title">Timeshtamp</string>
+    <string name="onboarding_body">Офлайн-приложение для штамповки даты и времени на фото. Нужны камера и доступ к изображениям. Интернет не используется.</string>
+    <string name="onboarding_continue">Продолжить</string>
+    <string name="nav_camera">Камера</string>
+    <string name="nav_gallery">Галерея</string>
+    <string name="nav_import">Импорт</string>
+    <string name="nav_settings">Настройки</string>
+</resources>

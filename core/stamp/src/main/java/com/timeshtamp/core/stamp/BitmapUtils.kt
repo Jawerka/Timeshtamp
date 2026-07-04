@@ -1,0 +1,49 @@
+package com.timeshtamp.core.stamp
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import androidx.exifinterface.media.ExifInterface
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+
+object BitmapUtils {
+    fun decodeWithExifRotation(bytes: ByteArray): Bitmap {
+        return decodeWithExifRotation(ByteArrayInputStream(bytes))
+    }
+
+    fun decodeWithExifRotation(inputStream: InputStream): Bitmap {
+        val bytes = inputStream.readBytes()
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: throw IllegalArgumentException("Unable to decode image")
+        val rotation = readExifRotation(ByteArrayInputStream(bytes))
+        if (rotation == 0) return bitmap
+        val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated != bitmap) bitmap.recycle()
+        return rotated
+    }
+
+    fun readExifRotation(inputStream: InputStream): Int {
+        return try {
+            when (ExifInterface(inputStream).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    fun compressJpeg(bitmap: Bitmap, quality: Int = 95): ByteArray {
+        val stream = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)
+        return stream.toByteArray()
+    }
+}
