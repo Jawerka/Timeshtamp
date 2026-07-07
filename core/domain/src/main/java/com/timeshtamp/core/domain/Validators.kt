@@ -17,7 +17,7 @@ object DateTimeParser {
 }
 
 object BatchValidator {
-    const val MAX_NUMBERED_FILES = 99
+    const val MAX_NUMBERED_FILES = 999
 
     fun validate(fileCount: Int, numberedCount: Int): Pair<Boolean, String?> {
         if (fileCount == 0) {

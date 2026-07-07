@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.util.Random
 
 class TimeAdvanceTest {
@@ -15,6 +16,36 @@ class TimeAdvanceTest {
         assertTrue(next.isAfter(base))
         val seconds = java.time.Duration.between(base, next).seconds
         assertTrue(seconds in 120..420)
+    }
+
+    @Test
+    fun applyLunchSkip_movesTimeInsideLunchToAfterLunch() {
+        val lunch = LunchBreakSettings(
+            enabled = true,
+            start = LocalTime.of(12, 0),
+            end = LocalTime.of(13, 0),
+        )
+        val inside = LocalDateTime.of(2026, 7, 3, 12, 1, 30)
+        val result = TimeAdvance.applyLunchSkip(inside, lunch)
+        assertEquals(LocalDateTime.of(2026, 7, 3, 13, 1, 30), result)
+    }
+
+    @Test
+    fun applyLunchSkip_leavesTimeOutsideLunchUnchanged() {
+        val lunch = LunchBreakSettings(
+            enabled = true,
+            start = LocalTime.of(12, 0),
+            end = LocalTime.of(13, 0),
+        )
+        val outside = LocalDateTime.of(2026, 7, 3, 13, 0, 0)
+        assertEquals(outside, TimeAdvance.applyLunchSkip(outside, lunch))
+    }
+
+    @Test
+    fun applyLunchSkip_disabled_isNoOp() {
+        val lunch = LunchBreakSettings(enabled = false)
+        val inside = LocalDateTime.of(2026, 7, 3, 12, 30, 0)
+        assertEquals(inside, TimeAdvance.applyLunchSkip(inside, lunch))
     }
 
     @Test
@@ -32,7 +63,7 @@ class TimeAdvanceTest {
 
     @Test
     fun batchValidator_rejectsTooManyNumbered() {
-        val (ok, _) = BatchValidator.validate(100, 100)
+        val (ok, _) = BatchValidator.validate(1000, 1000)
         assertEquals(false, ok)
     }
 }

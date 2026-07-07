@@ -23,9 +23,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.timeshtamp.core.domain.AppThemeMode
+import com.timeshtamp.core.domain.LunchBreakSettings
 import com.timeshtamp.core.domain.TimeOffsetLimits
 import com.timeshtamp.core.ui.TimeshtampDimens
 import com.timeshtamp.core.ui.components.StampSettingsPreview
@@ -189,10 +191,58 @@ fun SettingsScreen(
 
             TimeshtampSectionCard {
                 Column(verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionInnerSpacing)) {
+                    TimeshtampSectionHeader(
+                        title = "Обед",
+                        subtitle = "Пропускать интервал обеда при случайном смещении времени",
+                    )
+                    ToggleRow(
+                        title = "Учитывать обед",
+                        checked = settings.lunchBreak.enabled,
+                        onChecked = { checked ->
+                            viewModel.update {
+                                it.copy(lunchBreak = it.lunchBreak.copy(enabled = checked))
+                            }
+                        },
+                    )
+                    if (settings.lunchBreak.enabled) {
+                        LunchTimeRow(
+                            label = "Начало",
+                            time = settings.lunchBreak.start,
+                            onChange = { start ->
+                                if (start.isBefore(settings.lunchBreak.end)) {
+                                    viewModel.update {
+                                        it.copy(lunchBreak = it.lunchBreak.copy(start = start))
+                                    }
+                                }
+                            },
+                        )
+                        LunchTimeRow(
+                            label = "Конец",
+                            time = settings.lunchBreak.end,
+                            onChange = { end ->
+                                if (settings.lunchBreak.start.isBefore(end)) {
+                                    viewModel.update {
+                                        it.copy(lunchBreak = it.lunchBreak.copy(end = end))
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+
+            TimeshtampSectionCard {
+                Column(verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionInnerSpacing)) {
                     ToggleRow(
                         title = "Случайные секунды",
                         checked = settings.randomizeSeconds,
                         onChecked = { checked -> viewModel.update { it.copy(randomizeSeconds = checked) } },
+                    )
+                    HorizontalDivider()
+                    ToggleRow(
+                        title = "Записывать время штампа в файл (EXIF)",
+                        checked = settings.syncExifDateTime,
+                        onChecked = { checked -> viewModel.update { it.copy(syncExifDateTime = checked) } },
                     )
                     HorizontalDivider()
                     Text(
@@ -257,6 +307,33 @@ private fun RegenerateProgressDialog(
             }
         },
     )
+}
+
+@Composable
+private fun LunchTimeRow(
+    label: String,
+    time: java.time.LocalTime,
+    onChange: (java.time.LocalTime) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("$label: ${"%02d".format(time.hour)}:${"%02d".format(time.minute)}")
+        Text("Часы: ${time.hour}")
+        Slider(
+            value = time.hour.toFloat(),
+            onValueChange = { h -> onChange(time.withHour(h.toInt())) },
+            valueRange = 0f..23f,
+            steps = 22,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text("Минуты: ${time.minute}")
+        Slider(
+            value = time.minute.toFloat(),
+            onValueChange = { m -> onChange(time.withMinute(m.toInt())) },
+            valueRange = 0f..59f,
+            steps = 58,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 @Composable

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.net.toUri
 import coil.request.ImageRequest
 import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.PhotoSource
@@ -154,7 +155,7 @@ fun GalleryViewer(
                 val photo = photos[page]
                 ZoomableImage(
                     model = ImageRequest.Builder(LocalContext.current)
-                        .data(photo.stampedContentUri)
+                        .data(photo.stampedContentUri.toUri())
                         .crossfade(true)
                         .build(),
                     contentDescription = StampFormat.format(TimeAdvance.fromEpochMillis(photo.appliedTimestampMs)),
@@ -418,7 +419,8 @@ private fun ViewerTopBar(
 @Composable
 private fun ViewerBottomBar(photo: PhotoRecord) {
     val stampDt = TimeAdvance.fromEpochMillis(photo.appliedTimestampMs)
-    val capturedAt = Instant.ofEpochMilli(photo.createdAtMs)
+    val realMs = photo.capturedAtMs ?: photo.createdAtMs
+    val capturedAt = Instant.ofEpochMilli(realMs)
         .atZone(ZoneId.systemDefault())
         .format(captureFormatter)
 
@@ -434,7 +436,7 @@ private fun ViewerBottomBar(photo: PhotoRecord) {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = StampFormat.format(stampDt),
+                text = "Штамп: ${StampFormat.format(stampDt)}",
                 color = Color.White,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
@@ -445,7 +447,7 @@ private fun ViewerBottomBar(photo: PhotoRecord) {
             ) {
                 SourceBadge(source = photo.source)
                 Text(
-                    text = capturedAt,
+                    text = "Реальное: $capturedAt",
                     color = Color.White.copy(alpha = 0.75f),
                     style = MaterialTheme.typography.bodySmall,
                 )

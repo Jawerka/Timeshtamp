@@ -3,17 +3,26 @@ package com.timeshtamp.feature.batch
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.timeshtamp.core.domain.Album
+import com.timeshtamp.core.domain.AlbumDefaults
 import com.timeshtamp.core.domain.BatchResult
 import com.timeshtamp.core.domain.PhotoSource
 import com.timeshtamp.core.domain.StampFormat
+import com.timeshtamp.core.domain.TimeAdvance
+import com.timeshtamp.core.domain.TimeAdvanceContext
+import com.timeshtamp.core.storage.AlbumRepository
 import com.timeshtamp.core.storage.PhotoProcessingService
 import com.timeshtamp.core.storage.prefs.LastStampDateTimeStore
+import com.timeshtamp.core.storage.prefs.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDateTime
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -25,21 +34,46 @@ data class BatchUiState(
     val processing: Boolean = false,
     val progress: Float = 0f,
     val result: BatchResult? = null,
+    val albums: List<Album> = emptyList(),
+    val selectedAlbumId: String = AlbumDefaults.ID,
 )
 
 @HiltViewModel
 class BatchViewModel @Inject constructor(
     private val photoProcessingService: PhotoProcessingService,
     private val lastStampDateTimeStore: LastStampDateTimeStore,
+    private val settingsRepository: SettingsRepository,
+    private val albumRepository: AlbumRepository,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(BatchUiState())
     val uiState: StateFlow<BatchUiState> = _uiState.asStateFlow()
 
+    val albums = albumRepository.observeAlbums().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList(),
+    )
+
     init {
         viewModelScope.launch {
+            albumRepository.ensureDefaultAlbum()
             lastStampDateTimeStore.awaitLoaded()?.let { saved ->
                 applyBaseDateTime(saved, persist = false)
             }
+            val selected = settingsRepository.selectedAlbumId.first() ?: AlbumDefaults.ID
+            _uiState.update { it.copy(selectedAlbumId = selected) }
+        }
+        viewModelScope.launch {
+            albums.collect { list ->
+                _uiState.update { it.copy(albums = list) }
+            }
+        }
+    }
+
+    fun selectAlbum(albumId: String) {
+        viewModelScope.launch {
+            settingsRepository.setSelectedAlbumId(albumId)
+            _uiState.update { it.copy(selectedAlbumId = albumId) }
         }
     }
 
@@ -52,10 +86,20 @@ class BatchViewModel @Inject constructor(
                     uris = uris,
                     baseDateTime = _uiState.value.baseDateTime,
                     source = PhotoSource.IMPORT,
+                    albumId = _uiState.value.selectedAlbumId,
                 ) { current, total, _ ->
                     _uiState.update { state -> state.copy(progress = current.toFloat() / total) }
                 }
                 _uiState.update { it.copy(result = result, progress = 1f) }
+                if (result.successCount > 0) {
+                    val lastStampedMs = result.items.lastOrNull { it.success }?.timestampMs
+                    if (lastStampedMs != null) {
+                        val settings = settingsRepository.settings.first()
+                        val lastStamped = TimeAdvance.fromEpochMillis(lastStampedMs)
+                        val next = TimeAdvance.advance(lastStamped, TimeAdvanceContext.from(settings))
+                        applyBaseDateTime(next, persist = true)
+                    }
+                }
             } finally {
                 _uiState.update { it.copy(processing = false) }
             }

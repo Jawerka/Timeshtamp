@@ -1,5 +1,7 @@
 package com.timeshtamp.core.storage.prefs
 
+import com.timeshtamp.core.domain.GallerySortMode
+import com.timeshtamp.core.domain.LunchBreakSettings
 import com.timeshtamp.core.domain.StampAppearance
 import com.timeshtamp.core.domain.StampFontFamily
 import com.timeshtamp.core.domain.StampPreset
@@ -97,6 +99,11 @@ internal object SettingsRepositoryKeys {
     /** @deprecated migrated to [stampInsetBottomPercent] */
     val stampOffsetYPercent = androidx.datastore.preferences.core.floatPreferencesKey("stamp_offset_y_percent")
     val lastStampDateTimeMs = androidx.datastore.preferences.core.longPreferencesKey("last_stamp_datetime_ms")
+    val lunchEnabled = androidx.datastore.preferences.core.booleanPreferencesKey("lunch_enabled")
+    val lunchStartMinutes = androidx.datastore.preferences.core.intPreferencesKey("lunch_start_minutes")
+    val lunchEndMinutes = androidx.datastore.preferences.core.intPreferencesKey("lunch_end_minutes")
+    val gallerySortMode = androidx.datastore.preferences.core.stringPreferencesKey("gallery_sort_mode")
+    val selectedAlbumId = androidx.datastore.preferences.core.stringPreferencesKey("selected_album_id")
 }
 
 internal fun readStampSettings(prefs: androidx.datastore.preferences.core.Preferences): StampSettings {
@@ -119,10 +126,47 @@ internal fun readStampSettings(prefs: androidx.datastore.preferences.core.Prefer
         randomizeSeconds = prefs[SettingsRepositoryKeys.randomizeSeconds] ?: true,
         hideOriginalsFromGallery = true,
         hideAllFromGallery = prefs[SettingsRepositoryKeys.hideAll] ?: false,
-        syncExifDateTime = prefs[SettingsRepositoryKeys.syncExif] ?: false,
+        syncExifDateTime = prefs[SettingsRepositoryKeys.syncExif] ?: true,
+        lunchBreak = readLunchBreak(prefs),
         appearance = readAppearance(prefs),
     )
 }
+
+internal fun readGallerySortMode(prefs: androidx.datastore.preferences.core.Preferences): GallerySortMode {
+    val name = prefs[SettingsRepositoryKeys.gallerySortMode] ?: return GallerySortMode.ASSIGNED_DESC
+    return runCatching { GallerySortMode.valueOf(name) }.getOrDefault(GallerySortMode.ASSIGNED_DESC)
+}
+
+internal fun readLunchBreak(prefs: androidx.datastore.preferences.core.Preferences): LunchBreakSettings {
+    val enabled = prefs[SettingsRepositoryKeys.lunchEnabled] ?: false
+    val startMinutes = prefs[SettingsRepositoryKeys.lunchStartMinutes] ?: (12 * 60)
+    val endMinutes = prefs[SettingsRepositoryKeys.lunchEndMinutes] ?: (13 * 60)
+    val start = minutesToLocalTime(startMinutes.coerceIn(0, 23 * 60 + 59))
+    val end = minutesToLocalTime(endMinutes.coerceIn(1, 24 * 60 - 1))
+    return if (start.isBefore(end)) {
+        LunchBreakSettings(enabled = enabled, start = start, end = end)
+    } else {
+        LunchBreakSettings(enabled = false)
+    }
+}
+
+internal fun writeLunchBreak(
+    prefs: androidx.datastore.preferences.core.MutablePreferences,
+    lunchBreak: LunchBreakSettings,
+) {
+    prefs[SettingsRepositoryKeys.lunchEnabled] = lunchBreak.enabled
+    prefs[SettingsRepositoryKeys.lunchStartMinutes] = localTimeToMinutes(lunchBreak.start)
+    prefs[SettingsRepositoryKeys.lunchEndMinutes] = localTimeToMinutes(lunchBreak.end)
+}
+
+private fun minutesToLocalTime(totalMinutes: Int): java.time.LocalTime {
+    val hours = (totalMinutes / 60).coerceIn(0, 23)
+    val minutes = (totalMinutes % 60).coerceIn(0, 59)
+    return java.time.LocalTime.of(hours, minutes)
+}
+
+private fun localTimeToMinutes(time: java.time.LocalTime): Int =
+    time.hour * 60 + time.minute
 
 private fun readOffsetSeconds(
     prefs: androidx.datastore.preferences.core.Preferences,

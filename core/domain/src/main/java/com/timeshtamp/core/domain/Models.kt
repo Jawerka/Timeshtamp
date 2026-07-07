@@ -16,6 +16,8 @@ data class PhotoRecord(
     val source: PhotoSource,
     val createdAtMs: Long,
     val stampAppearance: StampAppearance? = null,
+    val capturedAtMs: Long? = null,
+    val albumId: String? = AlbumDefaults.ID,
 )
 
 data class StampSettings(
@@ -24,7 +26,8 @@ data class StampSettings(
     val randomizeSeconds: Boolean = true,
     val hideOriginalsFromGallery: Boolean = true,
     val hideAllFromGallery: Boolean = false,
-    val syncExifDateTime: Boolean = false,
+    val syncExifDateTime: Boolean = true,
+    val lunchBreak: LunchBreakSettings = LunchBreakSettings(),
     val appearance: StampAppearance = StampPresetDefaults.forPreset(StampPreset.INDUSTRIAL),
 )
 

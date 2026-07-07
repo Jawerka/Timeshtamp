@@ -6,6 +6,7 @@ import com.timeshtamp.core.domain.PhotoSource
 import com.timeshtamp.core.domain.StampFormat
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeAdvance
+import com.timeshtamp.core.domain.TimeAdvanceContext
 import com.timeshtamp.core.domain.toProcessingError
 import com.timeshtamp.core.domain.userMessage
 import com.timeshtamp.core.storage.PhotoProcessingService
@@ -163,9 +164,7 @@ class CameraViewModel @Inject constructor(
                         val prefs = settingsRepository.settings.first()
                         val next = TimeAdvance.advance(
                             current = current,
-                            minSeconds = prefs.offsetMinSeconds,
-                            maxSeconds = prefs.offsetMaxSeconds,
-                            randomizeSeconds = prefs.randomizeSeconds,
+                            context = TimeAdvanceContext.from(prefs),
                         )
                         applyDateTime(next, persist = true)
                         _uiState.update { it.copy(captureFeedback = CaptureFeedback.Saved) }

@@ -1,33 +1,52 @@
 package com.timeshtamp.feature.gallery
 
 import android.content.Intent
+import android.net.Uri
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.timeshtamp.core.domain.Album
+import com.timeshtamp.core.domain.AlbumDefaults
+import com.timeshtamp.core.domain.GallerySortMode
 import com.timeshtamp.core.domain.PhotoRecord
+import com.timeshtamp.core.domain.PhotoSource
 import com.timeshtamp.core.domain.StampAppearance
 import com.timeshtamp.core.domain.StampAppearanceMerger
 import com.timeshtamp.core.domain.StampFormat
 import com.timeshtamp.core.domain.TimeAdvance
-import com.timeshtamp.core.domain.userMessage
 import com.timeshtamp.core.domain.toProcessingError
+import com.timeshtamp.core.domain.userMessage
+import com.timeshtamp.core.storage.AlbumRepository
+import com.timeshtamp.core.storage.PhotoPdfExporter
 import com.timeshtamp.core.storage.PhotoProcessingService
+import com.timeshtamp.core.storage.PhotoRenameService
 import com.timeshtamp.core.storage.PhotoRepository
 import com.timeshtamp.core.storage.prefs.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDateTime
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+data class AlbumWithCount(
+    val album: Album,
+    val photoCount: Int,
+)
+
 data class GalleryUiState(
     val photos: List<PhotoRecord> = emptyList(),
+    val albums: List<AlbumWithCount> = emptyList(),
+    val currentAlbumId: String? = null,
+    val currentAlbumName: String? = null,
+    val sortMode: GallerySortMode = GallerySortMode.ASSIGNED_DESC,
     val viewerOpen: Boolean = false,
     val viewerIndex: Int = 0,
     val chromeVisible: Boolean = true,
@@ -38,6 +57,9 @@ data class GalleryUiState(
     val selectionMode: Boolean = false,
     val selectedIds: Set<String> = emptySet(),
     val showBatchDeleteDialog: Boolean = false,
+    val showRenameConfirm: Boolean = false,
+    val showCreateAlbumDialog: Boolean = false,
+    val showDeleteAlbumDialog: Boolean = false,
     val isProcessing: Boolean = false,
     val message: String? = null,
 ) {
@@ -46,39 +68,197 @@ data class GalleryUiState(
 
     val selectedCount: Int
         get() = selectedIds.size
+
+    val inAlbumDetail: Boolean
+        get() = currentAlbumId != null
 }
 
 @HiltViewModel
 class GalleryViewModel @Inject constructor(
     private val photoRepository: PhotoRepository,
     private val photoProcessingService: PhotoProcessingService,
+    private val photoRenameService: PhotoRenameService,
+    private val photoPdfExporter: PhotoPdfExporter,
+    private val albumRepository: AlbumRepository,
     private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(GalleryUiState())
     val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
 
-    val photos = photoRepository.observePhotos().stateIn(
+    private val currentAlbumId = MutableStateFlow<String?>(null)
+    private var photosJob: Job? = null
+
+    val sortMode = settingsRepository.gallerySortMode.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = emptyList(),
+        initialValue = GallerySortMode.ASSIGNED_DESC,
     )
 
     init {
         viewModelScope.launch {
-            photos.collect { list ->
-                _uiState.update { state ->
-                    val photoIds = list.map { it.id }.toSet()
-                    val clampedIndex = state.viewerIndex.coerceIn(0, (list.size - 1).coerceAtLeast(0))
-                    val stillOpen = state.viewerOpen && list.isNotEmpty()
-                    val prunedSelection = state.selectedIds.intersect(photoIds)
-                    state.copy(
-                        photos = list,
-                        viewerIndex = clampedIndex,
-                        viewerOpen = stillOpen,
-                        selectedIds = prunedSelection,
-                        selectionMode = state.selectionMode && prunedSelection.isNotEmpty(),
-                    )
+            albumRepository.ensureDefaultAlbum()
+        }
+        viewModelScope.launch {
+            combine(
+                albumRepository.observeAlbums(),
+                photoRepository.observePhotos(),
+            ) { albums, photos ->
+                albums.map { album ->
+                    AlbumWithCount(album, photos.count { it.albumId == album.id })
                 }
+            }.collect { albumsWithCount ->
+                _uiState.update { it.copy(albums = albumsWithCount) }
+            }
+        }
+        viewModelScope.launch {
+            sortMode.collect { mode ->
+                _uiState.update { it.copy(sortMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            currentAlbumId.collect { albumId ->
+                photosJob?.cancel()
+                if (albumId == null) {
+                    _uiState.update {
+                        it.copy(
+                            currentAlbumId = null,
+                            currentAlbumName = null,
+                            photos = emptyList(),
+                            viewerOpen = false,
+                            selectionMode = false,
+                            selectedIds = emptySet(),
+                        )
+                    }
+                } else {
+                    val album = albumRepository.getAlbum(albumId)
+                    _uiState.update {
+                        it.copy(
+                            currentAlbumId = albumId,
+                            currentAlbumName = album?.name,
+                        )
+                    }
+                    photosJob = launch {
+                        photoRepository.observePhotosInAlbum(albumId).collect { list ->
+                            _uiState.update { state ->
+                                val photoIds = list.map { it.id }.toSet()
+                                val clampedIndex = state.viewerIndex.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+                                val stillOpen = state.viewerOpen && list.isNotEmpty()
+                                val prunedSelection = state.selectedIds.intersect(photoIds)
+                                state.copy(
+                                    photos = list,
+                                    viewerIndex = clampedIndex,
+                                    viewerOpen = stillOpen,
+                                    selectedIds = prunedSelection,
+                                    selectionMode = state.selectionMode && prunedSelection.isNotEmpty(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun openAlbum(albumId: String) {
+        currentAlbumId.value = albumId
+    }
+
+    fun backToAlbums() {
+        currentAlbumId.value = null
+    }
+
+    fun openCreateAlbumDialog() = _uiState.update { it.copy(showCreateAlbumDialog = true) }
+    fun closeCreateAlbumDialog() = _uiState.update { it.copy(showCreateAlbumDialog = false) }
+
+    fun createAlbum(name: String) {
+        viewModelScope.launch {
+            runCatching {
+                albumRepository.createAlbum(name)
+            }.fold(
+                onSuccess = { album ->
+                    _uiState.update {
+                        it.copy(showCreateAlbumDialog = false, message = "Альбом «${album.name}» создан")
+                    }
+                },
+                onFailure = { ex ->
+                    _uiState.update { it.copy(message = ex.message ?: "Не удалось создать альбом") }
+                },
+            )
+        }
+    }
+
+    fun openDeleteAlbumDialog() = _uiState.update { it.copy(showDeleteAlbumDialog = true) }
+    fun closeDeleteAlbumDialog() = _uiState.update { it.copy(showDeleteAlbumDialog = false) }
+
+    fun confirmDeleteAlbum() {
+        val albumId = _uiState.value.currentAlbumId ?: return
+        if (albumId == AlbumDefaults.ID || _uiState.value.isProcessing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true) }
+            try {
+                val photos = photoRepository.getPhotosInAlbum(albumId, _uiState.value.sortMode)
+                photos.forEach { photo ->
+                    runCatching { photoProcessingService.deletePhoto(photo.id) }
+                }
+                albumRepository.deleteAlbum(albumId)
+                _uiState.update {
+                    it.copy(showDeleteAlbumDialog = false, message = "Альбом удалён")
+                }
+                backToAlbums()
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
+            }
+        }
+    }
+
+    fun setSortMode(mode: GallerySortMode) {
+        viewModelScope.launch {
+            settingsRepository.setGallerySortMode(mode)
+        }
+    }
+
+    fun openRenameConfirm() = _uiState.update { it.copy(showRenameConfirm = true) }
+    fun closeRenameConfirm() = _uiState.update { it.copy(showRenameConfirm = false) }
+
+    fun confirmRenameByOrder() {
+        val photos = _uiState.value.photos
+        if (photos.isEmpty() || _uiState.value.isProcessing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true, showRenameConfirm = false) }
+            try {
+                val outcome = photoRenameService.renameBySortOrder(photos, _uiState.value.sortMode)
+                outcome.fold(
+                    onSuccess = { count ->
+                        _uiState.update { it.copy(message = "Переименовано файлов: $count") }
+                    },
+                    onFailure = { ex ->
+                        _uiState.update { it.copy(message = ex.message ?: "Ошибка переименования") }
+                    },
+                )
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
+            }
+        }
+    }
+
+    fun importPhotos(uris: List<Uri>) {
+        val albumId = _uiState.value.currentAlbumId ?: return
+        if (uris.isEmpty() || _uiState.value.isProcessing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true) }
+            try {
+                val baseDateTime = settingsRepository.lastStampDateTime.first() ?: LocalDateTime.now()
+                val result = photoProcessingService.processBatch(
+                    uris = uris,
+                    baseDateTime = baseDateTime,
+                    source = PhotoSource.IMPORT,
+                    albumId = albumId,
+                )
+                _uiState.update {
+                    it.copy(message = "Импорт: успешно ${result.successCount}, ошибок ${result.failureCount}")
+                }
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
             }
         }
     }
@@ -338,6 +518,37 @@ class GalleryViewModel @Inject constructor(
                 type = "image/jpeg"
                 putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+    }
+
+    fun exportSelectedToPdf(onShareReady: (Intent) -> Unit) {
+        val state = _uiState.value
+        if (state.selectedIds.isEmpty() || state.isProcessing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isProcessing = true, message = "Собираем PDF…") }
+            try {
+                val ordered = state.photos.filter { it.id in state.selectedIds }
+                val outcome = photoPdfExporter.export(ordered, state.currentAlbumName)
+                outcome.fold(
+                    onSuccess = { saved ->
+                        _uiState.update {
+                            it.copy(message = "PDF сохранён: Downloads/Timeshtamp/${saved.displayName}")
+                        }
+                        onShareReady(
+                            Intent(Intent.ACTION_SEND).apply {
+                                type = "application/pdf"
+                                putExtra(Intent.EXTRA_STREAM, saved.uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            },
+                        )
+                    },
+                    onFailure = { ex ->
+                        _uiState.update { it.copy(message = ex.toProcessingError().userMessage()) }
+                    },
+                )
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
             }
         }
     }

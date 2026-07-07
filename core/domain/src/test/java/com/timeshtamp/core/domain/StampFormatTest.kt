@@ -32,7 +32,7 @@ class BatchValidatorMoreTest {
     fun randomizeSeconds_changesSecondOnly() {
         val base = LocalDateTime.of(2026, 7, 3, 10, 0, 0)
         val random = Random(1)
-        val next = TimeAdvance.randomizeSeconds(base, random)
+        val next = TimeAdvance.randomizeSeconds(base, random = random)
         assertEquals(base.year, next.year)
         assertEquals(base.hour, next.hour)
         assertTrue(next.second in 0..59)

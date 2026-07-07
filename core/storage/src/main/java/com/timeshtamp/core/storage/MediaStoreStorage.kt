@@ -26,7 +26,18 @@ class MediaStoreStorage @Inject constructor(
         relativeDir: String,
         displayName: String,
         mimeType: String = "image/jpeg",
-    ): SavedImage = saveViaMediaStore(bytes, relativeDir, displayName, mimeType)
+        dateTakenMs: Long? = null,
+    ): SavedImage = saveViaMediaStore(bytes, relativeDir, displayName, mimeType, dateTakenMs)
+
+    fun savePdf(bytes: ByteArray, displayName: String): SavedImage =
+        saveViaMediaStore(
+            bytes = bytes,
+            relativeDir = StoragePaths.PDF_EXPORTS,
+            displayName = displayName,
+            mimeType = "application/pdf",
+            dateTakenMs = null,
+            collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+        )
 
     fun openInputStream(uri: Uri): InputStream {
         return context.contentResolver.openInputStream(uri)
@@ -37,21 +48,57 @@ class MediaStoreStorage @Inject constructor(
         return context.contentResolver.delete(uri, null, null) > 0
     }
 
+    fun rename(uri: Uri, relativeDir: String, newDisplayName: String, dateTakenMs: Long? = null): SavedImage {
+        if (renameInPlace(uri, newDisplayName)) {
+            return SavedImage(
+                uri = uri,
+                relativePath = "$relativeDir/$newDisplayName",
+                displayName = newDisplayName,
+            )
+        }
+        return renameByCopy(uri, relativeDir, newDisplayName, dateTakenMs)
+    }
+
+    private fun renameInPlace(uri: Uri, newDisplayName: String): Boolean {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, newDisplayName)
+        }
+        return try {
+            context.contentResolver.update(uri, values, null, null) > 0
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private fun renameByCopy(
+        uri: Uri,
+        relativeDir: String,
+        newDisplayName: String,
+        dateTakenMs: Long?,
+    ): SavedImage {
+        val bytes = openInputStream(uri).readBytes()
+        val saved = saveBytes(bytes, relativeDir, newDisplayName, dateTakenMs = dateTakenMs)
+        runCatching { delete(uri) }
+        return saved
+    }
+
     private fun saveViaMediaStore(
         bytes: ByteArray,
         relativeDir: String,
         displayName: String,
         mimeType: String,
+        dateTakenMs: Long?,
+        collection: Uri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
     ): SavedImage {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
             put(MediaStore.MediaColumns.RELATIVE_PATH, "$relativeDir/")
+            dateTakenMs?.let { put(MediaStore.MediaColumns.DATE_TAKEN, it) }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
         }
-        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val uri = context.contentResolver.insert(collection, values)
             ?: throw IOException("MediaStore insert failed")
 

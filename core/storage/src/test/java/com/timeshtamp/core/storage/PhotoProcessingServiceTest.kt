@@ -37,9 +37,17 @@ import org.robolectric.annotation.Config
 class PhotoProcessingServiceTest {
     private val mediaStore = mockk<MediaStoreStorage>(relaxed = true)
     private val photoRepository = mockk<PhotoRepository>(relaxed = true)
+    private val albumRepository = mockk<AlbumRepository>(relaxed = true)
     private val visibilityManager = mockk<StorageVisibilityManager>(relaxed = true)
     private val settingsRepository = mockk<SettingsRepository>()
     private lateinit var service: PhotoProcessingService
+
+    private val defaultAlbum = com.timeshtamp.core.domain.Album(
+        id = com.timeshtamp.core.domain.AlbumDefaults.ID,
+        name = com.timeshtamp.core.domain.AlbumDefaults.NAME,
+        slug = com.timeshtamp.core.domain.AlbumDefaults.SLUG,
+        createdAtMs = 1L,
+    )
 
     private val jpegBytes = BitmapUtils.compressJpeg(
         Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888),
@@ -59,9 +67,12 @@ class PhotoProcessingServiceTest {
     @Before
     fun setUp() {
         every { settingsRepository.settings } returns flowOf(StampSettings())
+        coEvery { albumRepository.ensureDefaultAlbum() } returns defaultAlbum
+        coEvery { albumRepository.getAlbum(any()) } returns defaultAlbum
         service = PhotoProcessingService(
             mediaStoreStorage = mediaStore,
             photoRepository = photoRepository,
+            albumRepository = albumRepository,
             visibilityManager = visibilityManager,
             settingsRepository = settingsRepository,
         )
@@ -161,10 +172,10 @@ class PhotoProcessingServiceTest {
             displayName = "cam.jpg",
         )
         coEvery {
-            mediaStore.saveBytes(jpegBytes, StoragePaths.ORIGINALS, "orig_cam.jpg")
+            mediaStore.saveBytes(jpegBytes, StoragePaths.ORIGINALS, "orig_cam.jpg", any(), any())
         } returns originalSaved
         coEvery {
-            mediaStore.saveBytes(any(), StoragePaths.STAMPED, "cam.jpg")
+            mediaStore.saveBytes(any(), StoragePaths.STAMPED, "cam.jpg", any(), any())
         } returns stampedSaved
 
         val outcome = service.processSingle(
@@ -197,7 +208,7 @@ class PhotoProcessingServiceTest {
                 displayName = "orig_bad.jpg",
             )
             coEvery {
-                mediaStore.saveBytes(any(), StoragePaths.ORIGINALS, "orig_bad.jpg")
+                mediaStore.saveBytes(any(), StoragePaths.ORIGINALS, "orig_bad.jpg", any(), any())
             } returns originalSaved
 
             val outcome = service.processSingle(
@@ -231,10 +242,10 @@ class PhotoProcessingServiceTest {
             displayName = "cam.jpg",
         )
         coEvery {
-            mediaStore.saveBytes(jpegBytes, StoragePaths.ORIGINALS, "orig_cam.jpg")
+            mediaStore.saveBytes(jpegBytes, StoragePaths.ORIGINALS, "orig_cam.jpg", any(), any())
         } returns originalSaved
         coEvery {
-            mediaStore.saveBytes(any(), StoragePaths.STAMPED, "cam.jpg")
+            mediaStore.saveBytes(any(), StoragePaths.STAMPED, "cam.jpg", any(), any())
         } returns stampedSaved
         coEvery { photoRepository.save(any()) } throws RuntimeException("room failed")
 
@@ -264,14 +275,14 @@ class PhotoProcessingServiceTest {
         coEvery { mediaStore.openInputStream(Uri.parse(samplePhoto.originalContentUri)) } returns
             ByteArrayInputStream(jpegBytes)
         coEvery {
-            mediaStore.saveBytes(any(), StoragePaths.STAMPED, "x.jpg")
+            mediaStore.saveBytes(any(), "DCIM/Timeshtamp/stamped", "x.jpg", any(), any())
         } returns newStamped
 
         val outcome = service.restamp("photo-1", newDateTime)
         assertTrue(outcome.isSuccess)
 
         coVerifyOrder {
-            mediaStore.saveBytes(any(), StoragePaths.STAMPED, "x.jpg")
+            mediaStore.saveBytes(any(), "DCIM/Timeshtamp/stamped", "x.jpg", any(), any())
             photoRepository.save(match { it.stampedContentUri == newStamped.uri.toString() })
         }
         verify { mediaStore.delete(Uri.parse(samplePhoto.stampedContentUri)) }
@@ -283,7 +294,7 @@ class PhotoProcessingServiceTest {
         coEvery { mediaStore.openInputStream(Uri.parse(samplePhoto.originalContentUri)) } returns
             ByteArrayInputStream(jpegBytes)
         coEvery {
-            mediaStore.saveBytes(any(), StoragePaths.STAMPED, any())
+            mediaStore.saveBytes(any(), "DCIM/Timeshtamp/stamped", any(), any(), any())
         } throws RuntimeException("save failed")
 
         val outcome = service.restamp("photo-1", LocalDateTime.now())
@@ -295,15 +306,15 @@ class PhotoProcessingServiceTest {
 
     @Test
     fun processBatch_tooManyFiles_aborts() = runTest {
-        val uris = List(100) { Uri.parse("content://file/$it") }
+        val uris = List(1000) { Uri.parse("content://file/$it") }
         val result = service.processBatch(
             uris = uris,
             baseDateTime = LocalDateTime.now(),
             source = PhotoSource.IMPORT,
         )
         assertTrue(result.aborted)
-        assertTrue(result.abortReason?.contains("99") == true)
-        coVerify(exactly = 0) { mediaStore.saveBytes(any(), any(), any()) }
+        assertTrue(result.abortReason?.contains("999") == true)
+        coVerify(exactly = 0) { mediaStore.saveBytes(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -317,7 +328,7 @@ class PhotoProcessingServiceTest {
             ByteArrayInputStream(jpegBytes)
         var saveCall = 0
         coEvery {
-            mediaStore.saveBytes(any(), StoragePaths.STAMPED, any())
+            mediaStore.saveBytes(any(), "DCIM/Timeshtamp/stamped", any(), any(), any())
         } answers {
             saveCall++
             if (saveCall == 1) {

@@ -3,6 +3,8 @@ package com.timeshtamp.core.storage.db
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.timeshtamp.core.domain.AlbumDefaults
+import com.timeshtamp.core.domain.GallerySortMode
 import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.PhotoSource
 import com.timeshtamp.core.domain.TimeAdvance
@@ -61,14 +63,29 @@ class PhotoDaoTest {
         assertNull(dao.getById("gone"))
     }
 
-    private fun sampleRecord(id: String, createdAtMs: Long = 100L) = PhotoRecord(
+    @Test
+    fun sortPhotos_byAssignedAsc() = runTest {
+        val early = sampleRecord("a", appliedMs = 1L)
+        val late = sampleRecord("b", appliedMs = 2L)
+        dao.upsert(early.toEntity())
+        dao.upsert(late.toEntity())
+        val sorted = sortPhotos(dao.getByAlbum(AlbumDefaults.ID).map { it.toRecord() }, GallerySortMode.ASSIGNED_ASC)
+        assertEquals("a", sorted.first().id)
+    }
+
+    private fun sampleRecord(
+        id: String,
+        createdAtMs: Long = 100L,
+        appliedMs: Long = TimeAdvance.toEpochMillis(LocalDateTime.of(2026, 1, 1, 0, 0, 0)),
+    ) = PhotoRecord(
         id = id,
         originalRelativePath = "orig/$id.jpg",
         stampedRelativePath = "stamped/$id.jpg",
         originalContentUri = "content://orig/$id",
         stampedContentUri = "content://stamped/$id",
-        appliedTimestampMs = TimeAdvance.toEpochMillis(LocalDateTime.of(2026, 1, 1, 0, 0, 0)),
+        appliedTimestampMs = appliedMs,
         source = PhotoSource.CAMERA,
         createdAtMs = createdAtMs,
+        albumId = AlbumDefaults.ID,
     )
 }

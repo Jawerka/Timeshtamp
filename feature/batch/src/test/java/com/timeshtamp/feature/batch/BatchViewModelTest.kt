@@ -1,16 +1,25 @@
 package com.timeshtamp.feature.batch
 
 import android.net.Uri
+import com.timeshtamp.core.domain.Album
+import com.timeshtamp.core.domain.AlbumDefaults
+import com.timeshtamp.core.domain.BatchItemResult
 import com.timeshtamp.core.domain.BatchResult
+import com.timeshtamp.core.domain.LunchBreakSettings
+import com.timeshtamp.core.domain.StampSettings
+import com.timeshtamp.core.domain.TimeAdvance
+import com.timeshtamp.core.storage.AlbumRepository
 import com.timeshtamp.core.storage.PhotoProcessingService
 import com.timeshtamp.core.storage.prefs.LastStampDateTimeStore
+import com.timeshtamp.core.storage.prefs.SettingsRepository
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import java.time.LocalDateTime
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -33,13 +42,31 @@ class BatchViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val photoProcessingService = mockk<PhotoProcessingService>()
     private val lastStampDateTimeStore = mockk<LastStampDateTimeStore>(relaxed = true)
+    private val settingsRepository = mockk<SettingsRepository>()
+    private val albumRepository = mockk<AlbumRepository>(relaxed = true)
     private lateinit var viewModel: BatchViewModel
+
+    private val defaultAlbum = Album(
+        id = AlbumDefaults.ID,
+        name = AlbumDefaults.NAME,
+        slug = AlbumDefaults.SLUG,
+        createdAtMs = 1L,
+    )
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         coEvery { lastStampDateTimeStore.awaitLoaded() } returns null
-        viewModel = BatchViewModel(photoProcessingService, lastStampDateTimeStore)
+        every { settingsRepository.settings } returns flowOf(StampSettings(lunchBreak = LunchBreakSettings()))
+        every { settingsRepository.selectedAlbumId } returns flowOf(AlbumDefaults.ID)
+        every { albumRepository.observeAlbums() } returns flowOf(listOf(defaultAlbum))
+        coEvery { albumRepository.ensureDefaultAlbum() } returns defaultAlbum
+        viewModel = BatchViewModel(
+            photoProcessingService,
+            lastStampDateTimeStore,
+            settingsRepository,
+            albumRepository,
+        )
     }
 
     @After
@@ -64,12 +91,13 @@ class BatchViewModelTest {
                 uris = uris,
                 baseDateTime = any(),
                 source = any(),
+                albumId = any(),
                 onProgress = any(),
             )
         } answers {
-            val callback = arg<(Int, Int, com.timeshtamp.core.domain.BatchItemResult) -> Unit>(3)
-            callback(1, 2, com.timeshtamp.core.domain.BatchItemResult("a"))
-            callback(2, 2, com.timeshtamp.core.domain.BatchItemResult("b"))
+            val callback = arg<(Int, Int, BatchItemResult) -> Unit>(4)
+            callback(1, 2, BatchItemResult("a"))
+            callback(2, 2, BatchItemResult("b"))
             expected
         }
 
@@ -80,6 +108,34 @@ class BatchViewModelTest {
         assertFalse(state.processing)
         assertEquals(1f, state.progress)
         assertEquals(expected, state.result)
+    }
+
+    @Test
+    fun process_afterSuccess_advancesBaseDateTime() = runTest {
+        val uris = listOf(Uri.parse("content://one"))
+        val base = LocalDateTime.of(2026, 7, 3, 10, 0, 0)
+        val stampedMs = TimeAdvance.toEpochMillis(base)
+        viewModel.setBaseDateTime(base)
+        advanceUntilIdle()
+
+        coEvery {
+            photoProcessingService.processBatch(
+                uris = uris,
+                baseDateTime = base,
+                source = any(),
+                albumId = any(),
+                onProgress = any(),
+            )
+        } returns BatchResult(
+            items = listOf(
+                BatchItemResult(sourceUri = "content://one", success = true, timestampMs = stampedMs),
+            ),
+        )
+
+        viewModel.process(uris)
+        advanceUntilIdle()
+
+        coVerify { lastStampDateTimeStore.save(any()) }
     }
 
     @Test

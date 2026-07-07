@@ -1,13 +1,25 @@
 package com.timeshtamp.feature.gallery
 
 import android.content.Intent
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,16 +31,26 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -37,7 +59,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +77,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.timeshtamp.core.domain.AlbumDefaults
+import com.timeshtamp.core.domain.GallerySortMode
 import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.StampFormat
 import com.timeshtamp.core.domain.TimeAdvance
@@ -69,6 +96,49 @@ fun GalleryScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    var hasMediaReadPermission by remember { mutableStateOf(context.hasMediaReadPermission()) }
+    var newAlbumName by rememberSaveable { mutableStateOf("") }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var albumMenuExpanded by remember { mutableStateOf(false) }
+
+    fun refreshMediaReadPermission() {
+        hasMediaReadPermission = context.hasMediaReadPermission()
+    }
+
+    val mediaReadPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        refreshMediaReadPermission()
+        if (!result.values.all { it }) {
+            scope.launch {
+                snackbar.showSnackbar("Нужен доступ к фото для превью и просмотра")
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshMediaReadPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(hasMediaReadPermission) {
+        if (!hasMediaReadPermission) {
+            mediaReadPermissionLauncher.launch(mediaReadPermissions())
+        }
+    }
+
+    val importPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(),
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importPhotos(uris)
+    }
 
     LaunchedEffect(uiState.message) {
         uiState.message?.let {
@@ -77,69 +147,176 @@ fun GalleryScreen(
         }
     }
 
-    BackHandler(enabled = uiState.selectionMode) {
+    androidx.activity.compose.BackHandler(enabled = uiState.selectionMode) {
         viewModel.exitSelectionMode()
     }
 
+    androidx.activity.compose.BackHandler(enabled = uiState.inAlbumDetail && !uiState.selectionMode && !uiState.viewerOpen) {
+        viewModel.backToAlbums()
+    }
+
     TimeshtampScreenScaffold(
-        title = if (!uiState.selectionMode) "Галерея" else null,
-        subtitle = if (!uiState.selectionMode && uiState.photos.isNotEmpty()) {
-            GalleryLabels.photoCount(uiState.photos.size)
-        } else {
-            null
+        title = when {
+            uiState.selectionMode -> null
+            uiState.inAlbumDetail -> uiState.currentAlbumName ?: "Альбом"
+            else -> "Галерея"
         },
-        topBar = if (uiState.selectionMode) {
-            {
-                TimeshtampTopAppBar(
-                    title = GalleryLabels.selectedCount(uiState.selectedCount),
-                    navigationIcon = {
-                        IconButton(onClick = viewModel::exitSelectionMode) {
-                            Icon(Icons.Default.Close, contentDescription = "Отмена")
-                        }
-                    },
-                    actions = {
-                        if (uiState.selectedCount < uiState.photos.size) {
-                            TextButton(onClick = viewModel::selectAll) {
-                                Text("Все")
+        subtitle = when {
+            uiState.selectionMode -> null
+            uiState.inAlbumDetail && uiState.photos.isNotEmpty() ->
+                GalleryLabels.photoCount(uiState.photos.size)
+            !uiState.inAlbumDetail -> "${uiState.albums.size} альбомов"
+            else -> null
+        },
+        topBar = when {
+            uiState.selectionMode -> {
+                {
+                    TimeshtampTopAppBar(
+                        title = GalleryLabels.selectedCount(uiState.selectedCount),
+                        navigationIcon = {
+                            IconButton(onClick = viewModel::exitSelectionMode) {
+                                Icon(Icons.Default.Close, contentDescription = "Отмена")
                             }
-                        }
-                        IconButton(
-                            onClick = {
-                                viewModel.shareSelectedIntent()?.let {
-                                    context.startActivity(Intent.createChooser(it, "Поделиться"))
-                                }
-                            },
-                            enabled = uiState.selectedCount > 0,
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = "Поделиться")
-                        }
-                        IconButton(
-                            onClick = viewModel::openBatchDeleteDialog,
-                            enabled = uiState.selectedCount > 0,
-                        ) {
-                            Icon(
-                                Icons.Default.Delete,
-                                contentDescription = "Удалить",
-                                tint = if (uiState.selectedCount > 0) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        },
+                        actions = {
+                            if (uiState.selectedCount < uiState.photos.size) {
+                                TextButton(onClick = viewModel::selectAll) { Text("Все") }
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (context.hasMediaReadPermission()) {
+                                        viewModel.exportSelectedToPdf { intent ->
+                                            context.startActivity(Intent.createChooser(intent, "Поделиться"))
+                                        }
+                                    } else {
+                                        scope.launch {
+                                            snackbar.showSnackbar("Нужен доступ к фото для экспорта PDF")
+                                        }
+                                        mediaReadPermissionLauncher.launch(mediaReadPermissions())
+                                    }
                                 },
-                            )
-                        }
-                    },
-                )
+                                enabled = uiState.selectedCount > 0 && !uiState.isProcessing,
+                            ) {
+                                Icon(Icons.Outlined.PictureAsPdf, contentDescription = "PDF")
+                            }
+                            IconButton(
+                                onClick = {
+                                    viewModel.shareSelectedIntent()?.let {
+                                        context.startActivity(Intent.createChooser(it, "Поделиться"))
+                                    }
+                                },
+                                enabled = uiState.selectedCount > 0 && !uiState.isProcessing,
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = "Поделиться")
+                            }
+                            IconButton(
+                                onClick = viewModel::openBatchDeleteDialog,
+                                enabled = uiState.selectedCount > 0 && !uiState.isProcessing,
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Удалить",
+                                    tint = if (uiState.selectedCount > 0) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
             }
-        } else {
-            null
+            uiState.inAlbumDetail -> {
+                {
+                    TimeshtampTopAppBar(
+                        title = uiState.currentAlbumName ?: "Альбом",
+                        navigationIcon = {
+                            IconButton(onClick = viewModel::backToAlbums) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                            }
+                        },
+                        actions = {
+                            Box {
+                                IconButton(onClick = { sortMenuExpanded = true }) {
+                                    Icon(Icons.Default.Sort, contentDescription = "Сортировка")
+                                }
+                                SortDropdownMenu(
+                                    expanded = sortMenuExpanded,
+                                    current = uiState.sortMode,
+                                    onDismiss = { sortMenuExpanded = false },
+                                    onSelect = {
+                                        viewModel.setSortMode(it)
+                                        sortMenuExpanded = false
+                                    },
+                                )
+                            }
+                            IconButton(
+                                onClick = viewModel::openRenameConfirm,
+                                enabled = uiState.photos.isNotEmpty() && !uiState.isProcessing,
+                            ) {
+                                Text("01…", style = MaterialTheme.typography.labelLarge)
+                            }
+                            if (uiState.currentAlbumId != AlbumDefaults.ID) {
+                                Box {
+                                    IconButton(onClick = { albumMenuExpanded = true }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "Ещё")
+                                    }
+                                    DropdownMenu(
+                                        expanded = albumMenuExpanded,
+                                        onDismissRequest = { albumMenuExpanded = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Удалить альбом") },
+                                            onClick = {
+                                                albumMenuExpanded = false
+                                                viewModel.openDeleteAlbumDialog()
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            else -> null
         },
         snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = {
+            if (!uiState.selectionMode) {
+                when {
+                    uiState.inAlbumDetail -> {
+                        FloatingActionButton(
+                            onClick = {
+                                importPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Импорт в альбом")
+                        }
+                    }
+                    !uiState.inAlbumDetail -> {
+                        FloatingActionButton(onClick = viewModel::openCreateAlbumDialog) {
+                            Icon(Icons.Default.Add, contentDescription = "Создать альбом")
+                        }
+                    }
+                }
+            }
+        },
     ) { padding ->
-        if (uiState.photos.isEmpty()) {
+        if (!uiState.inAlbumDetail) {
+            AlbumListContent(
+                albums = uiState.albums,
+                padding = padding,
+                onAlbumClick = viewModel::openAlbum,
+            )
+        } else if (uiState.photos.isEmpty()) {
             TimeshtampEmptyState(
                 icon = Icons.Outlined.PhotoLibrary,
-                title = "Пока нет фото",
-                message = "Снимки с штампом появятся здесь после съёмки или импорта",
+                title = "Альбом пуст",
+                message = "Импортируйте фото кнопкой + внизу справа",
                 modifier = Modifier.padding(padding),
             )
         } else {
@@ -196,6 +373,80 @@ fun GalleryScreen(
         )
     }
 
+    if (uiState.showRenameConfirm) {
+        AlertDialog(
+            onDismissRequest = viewModel::closeRenameConfirm,
+            title = { Text("Переименовать по порядку?") },
+            text = {
+                Text(
+                    "Файлы будут переименованы в 01, 02, … по текущей сортировке " +
+                        "(${sortModeLabel(uiState.sortMode)}).",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (context.hasMediaReadPermission()) {
+                            viewModel.confirmRenameByOrder()
+                        } else {
+                            scope.launch {
+                                snackbar.showSnackbar("Нужен доступ к фото для переименования")
+                            }
+                            mediaReadPermissionLauncher.launch(mediaReadPermissions())
+                        }
+                    },
+                ) { Text("Переименовать") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::closeRenameConfirm) { Text("Отмена") }
+            },
+        )
+    }
+
+    if (uiState.showCreateAlbumDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::closeCreateAlbumDialog,
+            title = { Text("Новый альбом") },
+            text = {
+                OutlinedTextField(
+                    value = newAlbumName,
+                    onValueChange = { newAlbumName = it },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.createAlbum(newAlbumName)
+                        newAlbumName = ""
+                    },
+                    enabled = newAlbumName.isNotBlank(),
+                ) { Text("Создать") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::closeCreateAlbumDialog) { Text("Отмена") }
+            },
+        )
+    }
+
+    if (uiState.showDeleteAlbumDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::closeDeleteAlbumDialog,
+            title = { Text("Удалить альбом?") },
+            text = { Text("Все фото в альбоме будут удалены безвозвратно.") },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmDeleteAlbum) {
+                    Text("Удалить", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::closeDeleteAlbumDialog) { Text("Отмена") }
+            },
+        )
+    }
+
     if (uiState.viewerOpen && uiState.photos.isNotEmpty()) {
         GalleryViewer(
             photos = uiState.photos,
@@ -228,6 +479,105 @@ fun GalleryScreen(
     }
 }
 
+@Composable
+private fun AlbumListContent(
+    albums: List<AlbumWithCount>,
+    padding: PaddingValues,
+    onAlbumClick: (String) -> Unit,
+) {
+    if (albums.isEmpty()) {
+        TimeshtampEmptyState(
+            icon = Icons.Default.Folder,
+            title = "Нет альбомов",
+            message = "Создайте альбом кнопкой +",
+            modifier = Modifier.padding(padding),
+        )
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 160.dp),
+        contentPadding = PaddingValues(
+            start = TimeshtampDimens.screenHorizontal,
+            end = TimeshtampDimens.screenHorizontal,
+            top = padding.calculateTopPadding() + TimeshtampDimens.chipSpacing,
+            bottom = padding.calculateBottomPadding() + TimeshtampDimens.sectionInnerSpacing,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(TimeshtampDimens.gridSpacing),
+        verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.gridSpacing),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        items(albums, key = { it.album.id }) { item ->
+            Surface(
+                modifier = Modifier
+                    .aspectRatio(1.2f)
+                    .clip(RoundedCornerShape(TimeshtampDimens.thumbnailRadius))
+                    .clickable { onAlbumClick(item.album.id) },
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(TimeshtampDimens.sectionInnerSpacing),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Icon(
+                        Icons.Default.Folder,
+                        contentDescription = null,
+                        modifier = Modifier.size(40.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column {
+                        Text(
+                            text = item.album.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = GalleryLabels.photoCount(item.photoCount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortDropdownMenu(
+    expanded: Boolean,
+    current: GallerySortMode,
+    onDismiss: () -> Unit,
+    onSelect: (GallerySortMode) -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        GallerySortMode.entries.forEach { mode ->
+            DropdownMenuItem(
+                text = {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (mode == current) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Text(sortModeLabel(mode))
+                    }
+                },
+                onClick = { onSelect(mode) },
+            )
+        }
+    }
+}
+
+private fun sortModeLabel(mode: GallerySortMode): String = when (mode) {
+    GallerySortMode.ASSIGNED_DESC -> "Время штампа (новые)"
+    GallerySortMode.ASSIGNED_ASC -> "Время штампа (старые)"
+    GallerySortMode.CAPTURED_DESC -> "Реальное время (новые)"
+    GallerySortMode.CAPTURED_ASC -> "Реальное время (старые)"
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryThumbnail(
@@ -251,7 +601,7 @@ private fun GalleryThumbnail(
     ) {
         AsyncImage(
             model = ImageRequest.Builder(context)
-                .data(photo.stampedContentUri)
+                .data(photo.stampedContentUri.toUri())
                 .crossfade(true)
                 .build(),
             contentDescription = stamp,

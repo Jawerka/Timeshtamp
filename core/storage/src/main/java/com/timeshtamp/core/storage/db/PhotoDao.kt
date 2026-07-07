@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import com.timeshtamp.core.domain.GallerySortMode
 import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.PhotoSource
 import com.timeshtamp.core.domain.StampAppearanceCodec
@@ -22,6 +23,8 @@ data class PhotoEntity(
     val source: String,
     val createdAtMs: Long,
     val stampAppearance: String? = null,
+    val capturedAtMs: Long? = null,
+    val albumId: String? = null,
 )
 
 fun PhotoEntity.toRecord(): PhotoRecord = PhotoRecord(
@@ -34,6 +37,8 @@ fun PhotoEntity.toRecord(): PhotoRecord = PhotoRecord(
     source = PhotoSource.valueOf(source),
     createdAtMs = createdAtMs,
     stampAppearance = StampAppearanceCodec.decode(stampAppearance),
+    capturedAtMs = capturedAtMs,
+    albumId = albumId,
 )
 
 fun PhotoRecord.toEntity(): PhotoEntity = PhotoEntity(
@@ -46,6 +51,8 @@ fun PhotoRecord.toEntity(): PhotoEntity = PhotoEntity(
     source = source.name,
     createdAtMs = createdAtMs,
     stampAppearance = stampAppearance?.let(StampAppearanceCodec::encode),
+    capturedAtMs = capturedAtMs,
+    albumId = albumId,
 )
 
 @Dao
@@ -56,6 +63,12 @@ interface PhotoDao {
     @Query("SELECT * FROM photos ORDER BY createdAtMs DESC")
     suspend fun getAll(): List<PhotoEntity>
 
+    @Query("SELECT * FROM photos WHERE albumId = :albumId ORDER BY createdAtMs DESC")
+    fun observeByAlbum(albumId: String): Flow<List<PhotoEntity>>
+
+    @Query("SELECT * FROM photos WHERE albumId = :albumId ORDER BY createdAtMs DESC")
+    suspend fun getByAlbum(albumId: String): List<PhotoEntity>
+
     @Query("SELECT * FROM photos WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): PhotoEntity?
 
@@ -64,4 +77,19 @@ interface PhotoDao {
 
     @Query("DELETE FROM photos WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM photos WHERE albumId = :albumId")
+    suspend fun deleteByAlbum(albumId: String)
 }
+
+fun sortPhotos(photos: List<PhotoRecord>, sortMode: GallerySortMode): List<PhotoRecord> {
+    return when (sortMode) {
+        GallerySortMode.ASSIGNED_DESC -> photos.sortedByDescending { it.appliedTimestampMs }
+        GallerySortMode.ASSIGNED_ASC -> photos.sortedBy { it.appliedTimestampMs }
+        GallerySortMode.CAPTURED_DESC -> photos.sortedByDescending { effectiveCapturedAt(it) }
+        GallerySortMode.CAPTURED_ASC -> photos.sortedBy { effectiveCapturedAt(it) }
+    }
+}
+
+private fun effectiveCapturedAt(photo: PhotoRecord): Long =
+    photo.capturedAtMs ?: photo.createdAtMs

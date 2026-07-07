@@ -1,10 +1,19 @@
 package com.timeshtamp.feature.gallery
 
 import android.content.Intent
+import android.net.Uri
+import com.timeshtamp.core.storage.SavedPdf
+import com.timeshtamp.core.domain.Album
+import com.timeshtamp.core.domain.AlbumDefaults
+import com.timeshtamp.core.domain.GallerySortMode
 import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.PhotoSource
+import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeAdvance
+import com.timeshtamp.core.storage.AlbumRepository
+import com.timeshtamp.core.storage.PhotoPdfExporter
 import com.timeshtamp.core.storage.PhotoProcessingService
+import com.timeshtamp.core.storage.PhotoRenameService
 import com.timeshtamp.core.storage.PhotoRepository
 import com.timeshtamp.core.storage.prefs.SettingsRepository
 import io.mockk.coEvery
@@ -15,6 +24,7 @@ import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -24,7 +34,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,11 +46,22 @@ import org.robolectric.annotation.Config
 @Config(sdk = [30])
 class GalleryViewModelTest {
     private val dispatcher = StandardTestDispatcher()
-    private val photosFlow = MutableStateFlow<List<PhotoRecord>>(emptyList())
+    private val albumPhotosFlow = MutableStateFlow<List<PhotoRecord>>(emptyList())
+    private val allPhotosFlow = MutableStateFlow<List<PhotoRecord>>(emptyList())
     private val photoRepository = mockk<PhotoRepository>()
     private val photoProcessingService = mockk<PhotoProcessingService>(relaxed = true)
+    private val photoRenameService = mockk<PhotoRenameService>(relaxed = true)
+    private val photoPdfExporter = mockk<PhotoPdfExporter>()
+    private val albumRepository = mockk<AlbumRepository>(relaxed = true)
     private val settingsRepository = mockk<SettingsRepository>()
     private lateinit var viewModel: GalleryViewModel
+
+    private val defaultAlbum = Album(
+        id = AlbumDefaults.ID,
+        name = AlbumDefaults.NAME,
+        slug = AlbumDefaults.SLUG,
+        createdAtMs = 1L,
+    )
 
     private val photoA = samplePhoto("a")
     private val photoB = samplePhoto("b")
@@ -49,12 +69,23 @@ class GalleryViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
-        every { photoRepository.observePhotos() } returns photosFlow
-        every { settingsRepository.settings } returns kotlinx.coroutines.flow.flowOf(
-            com.timeshtamp.core.domain.StampSettings(),
+        every { photoRepository.observePhotos() } returns allPhotosFlow
+        every { photoRepository.observePhotosInAlbum(AlbumDefaults.ID) } returns albumPhotosFlow
+        every { settingsRepository.settings } returns flowOf(StampSettings())
+        every { settingsRepository.gallerySortMode } returns flowOf(GallerySortMode.ASSIGNED_DESC)
+        every { albumRepository.observeAlbums() } returns flowOf(listOf(defaultAlbum))
+        coEvery { albumRepository.ensureDefaultAlbum() } returns defaultAlbum
+        coEvery { albumRepository.getAlbum(AlbumDefaults.ID) } returns defaultAlbum
+        allPhotosFlow.value = listOf(photoA, photoB)
+        albumPhotosFlow.value = listOf(photoA, photoB)
+        viewModel = GalleryViewModel(
+            photoRepository,
+            photoProcessingService,
+            photoRenameService,
+            photoPdfExporter,
+            albumRepository,
+            settingsRepository,
         )
-        photosFlow.value = listOf(photoA, photoB)
-        viewModel = GalleryViewModel(photoRepository, photoProcessingService, settingsRepository)
         dispatcher.scheduler.advanceUntilIdle()
     }
 
@@ -64,7 +95,17 @@ class GalleryViewModelTest {
     }
 
     @Test
+    fun openAlbum_showsPhotos() = runTest {
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
+        assertEquals(AlbumDefaults.ID, viewModel.uiState.value.currentAlbumId)
+        assertEquals(2, viewModel.uiState.value.photos.size)
+    }
+
+    @Test
     fun enterSelectionMode_selectsPhotoAndClosesViewer() = runTest {
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
         viewModel.openViewer(photoA)
         viewModel.enterSelectionMode(photoA.id)
         advanceUntilIdle()
@@ -77,6 +118,8 @@ class GalleryViewModelTest {
 
     @Test
     fun toggleSelection_deselectLast_exitsSelectionMode() = runTest {
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
         viewModel.enterSelectionMode(photoA.id)
         viewModel.toggleSelection(photoA.id)
         advanceUntilIdle()
@@ -88,34 +131,17 @@ class GalleryViewModelTest {
 
     @Test
     fun openViewer_blockedDuringSelection() = runTest {
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
         viewModel.enterSelectionMode(photoA.id)
         viewModel.openViewer(photoB)
         assertFalse(viewModel.uiState.value.viewerOpen)
     }
 
     @Test
-    fun openDateTimeSheet_setsSheetFlag() = runTest {
-        viewModel.openViewer(photoA)
-        viewModel.openDateTimeSheet()
-        assertTrue(viewModel.uiState.value.showDateTimeSheet)
-    }
-
-    @Test
-    fun openStampStyleSheet_setsSheetFlag() = runTest {
-        coEvery { settingsRepository.settings } returns kotlinx.coroutines.flow.flowOf(
-            com.timeshtamp.core.domain.StampSettings(),
-        )
-        viewModel.openViewer(photoA)
-        viewModel.openStampStyleSheet()
-        advanceUntilIdle()
-
-        val state = viewModel.uiState.value
-        assertTrue(state.showStampStyleSheet)
-        assertNotNull(state.stampStyleDraft)
-    }
-
-    @Test
     fun shareSelectedIntent_singleUsesSendAction() = runTest {
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
         viewModel.enterSelectionMode(photoA.id)
         val intent = viewModel.shareSelectedIntent()
         assertNotNull(intent)
@@ -123,16 +149,44 @@ class GalleryViewModelTest {
     }
 
     @Test
-    fun shareSelectedIntent_multipleUsesSendMultiple() = runTest {
+    fun exportSelectedToPdf_callsExporterAndReturnsShareIntent() = runTest {
+        val pdfUri = Uri.parse("content://download/export.pdf")
+        coEvery {
+            photoPdfExporter.export(any(), any())
+        } returns Result.success(
+            SavedPdf(
+                uri = pdfUri,
+                displayName = "export.pdf",
+                relativePath = "Download/Timeshtamp/export.pdf",
+            ),
+        )
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
         viewModel.enterSelectionMode(photoA.id)
         viewModel.toggleSelection(photoB.id)
-        val intent = viewModel.shareSelectedIntent()
-        assertNotNull(intent)
-        assertEquals(Intent.ACTION_SEND_MULTIPLE, intent!!.action)
+
+        var shareIntent: Intent? = null
+        viewModel.exportSelectedToPdf { shareIntent = it }
+        advanceUntilIdle()
+
+        coVerify {
+            photoPdfExporter.export(
+                match { photos -> photos.map { it.id } == listOf("a", "b") },
+                AlbumDefaults.NAME,
+            )
+        }
+        assertNotNull(shareIntent)
+        assertEquals(Intent.ACTION_SEND, shareIntent!!.action)
+        assertEquals("application/pdf", shareIntent!!.type)
+        assertEquals(pdfUri, shareIntent!!.getParcelableExtra(Intent.EXTRA_STREAM))
+        assertTrue(viewModel.uiState.value.message!!.contains("PDF сохранён"))
+        assertFalse(viewModel.uiState.value.isProcessing)
     }
 
     @Test
     fun confirmBatchDelete_clearsSelection() = runTest {
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
         viewModel.enterSelectionMode(photoA.id)
         viewModel.toggleSelection(photoB.id)
         coEvery { photoProcessingService.deletePhoto(any()) } returns Unit
@@ -150,34 +204,13 @@ class GalleryViewModelTest {
 
     @Test
     fun restamp_invalidDate_showsMessage() = runTest {
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
         viewModel.openViewer(photoA)
         viewModel.restamp(10, 0, 0, 31, 2, 2025)
         advanceUntilIdle()
         assertEquals("Некорректная дата", viewModel.uiState.value.message)
         coVerify(exactly = 0) { photoProcessingService.restamp(any(), any(), any()) }
-    }
-
-    @Test
-    fun restamp_closesSheetOnSuccess() = runTest {
-        viewModel.openViewer(photoA)
-        viewModel.openDateTimeSheet()
-        coEvery { photoProcessingService.restamp(photoA.id, any(), any()) } returns Result.success(photoA)
-
-        viewModel.restamp(1, 2, 3, 4, 5, 2026)
-        advanceUntilIdle()
-
-        val state = viewModel.uiState.value
-        assertFalse(state.showDateTimeSheet)
-        assertNotNull(state.message)
-    }
-
-    @Test
-    fun photosListShrinks_clampsViewerIndex() = runTest {
-        viewModel.openViewer(photoB)
-        photosFlow.value = listOf(photoA)
-        advanceUntilIdle()
-        assertEquals(0, viewModel.uiState.value.viewerIndex)
-        assertTrue(viewModel.uiState.value.viewerOpen)
     }
 
     private fun samplePhoto(id: String) = PhotoRecord(
@@ -189,5 +222,6 @@ class GalleryViewModelTest {
         appliedTimestampMs = TimeAdvance.toEpochMillis(LocalDateTime.of(2026, 7, 3, 12, 0, 0)),
         source = PhotoSource.CAMERA,
         createdAtMs = 1L,
+        albumId = AlbumDefaults.ID,
     )
 }

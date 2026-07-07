@@ -6,12 +6,20 @@ import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 
 object BitmapUtils {
     /** Longest edge after decode; 8192 keeps ~50 MP sensors at full resolution. */
     const val MAX_DECODE_DIMENSION = 8192
     const val JPEG_OUTPUT_QUALITY = 100
+
+    private val exifDateTimeFormatter = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
+    private val exifDateTimeParser = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
 
     fun decodeWithExifRotation(bytes: ByteArray): Bitmap {
         return decodeWithExifRotation(ByteArrayInputStream(bytes))
@@ -63,6 +71,46 @@ object BitmapUtils {
             }
         } catch (_: Exception) {
             0
+        }
+    }
+
+    fun readExifDateTimeMs(bytes: ByteArray, zoneId: ZoneId = ZoneId.systemDefault()): Long? {
+        return readExifDateTimeString(bytes)?.let { parseExifDateTimeMs(it, zoneId) }
+    }
+
+    fun readExifDateTimeString(bytes: ByteArray): String? {
+        return try {
+            val exif = ExifInterface(ByteArrayInputStream(bytes))
+            exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun applyStampDateTimeExif(jpegBytes: ByteArray, dateTime: LocalDateTime): ByteArray {
+        val tempFile = File.createTempFile("timeshtamp_exif_", ".jpg")
+        try {
+            tempFile.writeBytes(jpegBytes)
+            val exif = ExifInterface(tempFile.absolutePath)
+            val formatted = exifDateTimeFormatter.format(dateTime)
+            exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, formatted)
+            exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, formatted)
+            exif.setAttribute(ExifInterface.TAG_DATETIME, formatted)
+            exif.saveAttributes()
+            return tempFile.readBytes()
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    fun parseExifDateTimeMs(value: String, zoneId: ZoneId = ZoneId.systemDefault()): Long? {
+        return try {
+            val local = LocalDateTime.parse(value, exifDateTimeParser)
+            local.atZone(zoneId).toInstant().toEpochMilli()
+        } catch (_: DateTimeParseException) {
+            null
         }
     }
 

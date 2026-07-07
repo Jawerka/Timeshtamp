@@ -24,6 +24,7 @@ fun TimeshtampScreenScaffold(
     subtitle: String? = null,
     topBar: @Composable (() -> Unit)? = null,
     snackbarHost: @Composable () -> Unit = {},
+    floatingActionButton: @Composable () -> Unit = {},
     containerColor: Color = MaterialTheme.colorScheme.background,
     content: @Composable (PaddingValues) -> Unit,
 ) {
@@ -37,6 +38,7 @@ fun TimeshtampScreenScaffold(
             }
         },
         snackbarHost = snackbarHost,
+        floatingActionButton = floatingActionButton,
         content = content,
     )
 }

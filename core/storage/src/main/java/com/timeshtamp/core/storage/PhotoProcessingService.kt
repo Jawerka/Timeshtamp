@@ -2,6 +2,8 @@ package com.timeshtamp.core.storage
 
 import android.graphics.Bitmap
 import android.net.Uri
+import com.timeshtamp.core.domain.Album
+import com.timeshtamp.core.domain.AlbumDefaults
 import com.timeshtamp.core.domain.BatchItemResult
 import com.timeshtamp.core.domain.BatchResult
 import com.timeshtamp.core.domain.BatchValidator
@@ -11,10 +13,12 @@ import com.timeshtamp.core.domain.ProcessingError
 import com.timeshtamp.core.domain.ProcessingException
 import com.timeshtamp.core.domain.RegenerateProgress
 import com.timeshtamp.core.domain.RegenerateResult
+import com.timeshtamp.core.domain.SequenceFileName
 import com.timeshtamp.core.domain.StampAppearance
 import com.timeshtamp.core.domain.StampAppearanceMerger
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeAdvance
+import com.timeshtamp.core.domain.TimeAdvanceContext
 import com.timeshtamp.core.domain.toProcessingError
 import com.timeshtamp.core.domain.userMessage
 import com.timeshtamp.core.stamp.BitmapUtils
@@ -35,12 +39,14 @@ data class StampRequest(
     val originalDir: String = StoragePaths.ORIGINALS,
     val stampedDir: String = StoragePaths.STAMPED,
     val displayName: String? = null,
+    val albumId: String? = null,
 )
 
 @Singleton
 class PhotoProcessingService @Inject constructor(
     private val mediaStoreStorage: MediaStoreStorage,
     private val photoRepository: PhotoRepository,
+    private val albumRepository: AlbumRepository,
     private val visibilityManager: StorageVisibilityManager,
     private val settingsRepository: SettingsRepository,
 ) {
@@ -75,6 +81,16 @@ class PhotoProcessingService @Inject constructor(
             else -> throw ProcessingException(ProcessingError.NoSource)
         }
 
+        val capturedAtMs = BitmapUtils.readExifDateTimeMs(originalBytes)
+        val albumId = request.albumId ?: AlbumDefaults.ID
+        val album = albumRepository.getAlbum(albumId) ?: albumRepository.ensureDefaultAlbum()
+        val originalDir = resolveOriginalsDir(album, request.source, request.originalDir)
+        val stampedDir = if (request.stampedDir != StoragePaths.STAMPED) {
+            request.stampedDir
+        } else {
+            StoragePaths.stampedDirForAlbum(album.slug)
+        }
+
         val displayBase = request.displayName ?: "${UUID.randomUUID()}.jpg"
         val originalName = "orig_$displayBase"
         val stampedName = request.displayName ?: "ts_${UUID.randomUUID()}.jpg"
@@ -82,7 +98,7 @@ class PhotoProcessingService @Inject constructor(
         val originalSaved = try {
             mediaStoreStorage.saveBytes(
                 bytes = originalBytes,
-                relativeDir = request.originalDir,
+                relativeDir = originalDir,
                 displayName = originalName,
             )
         } catch (_: Exception) {
@@ -102,16 +118,27 @@ class PhotoProcessingService @Inject constructor(
             if (stampedBitmap != bitmap) bitmap.recycle()
 
             val stampedBytes = try {
-                BitmapUtils.compressJpeg(stampedBitmap)
+                prepareStampedJpegBytes(
+                    rawJpeg = BitmapUtils.compressJpeg(stampedBitmap),
+                    dateTime = request.dateTime,
+                    syncExif = settings.syncExifDateTime,
+                ).first
             } finally {
                 stampedBitmap.recycle()
+            }
+
+            val dateTakenMs = if (settings.syncExifDateTime) {
+                TimeAdvance.toEpochMillis(request.dateTime)
+            } else {
+                null
             }
 
             val stampedSaved = try {
                 mediaStoreStorage.saveBytes(
                     bytes = stampedBytes,
-                    relativeDir = request.stampedDir,
+                    relativeDir = stampedDir,
                     displayName = stampedName,
+                    dateTakenMs = dateTakenMs,
                 )
             } catch (_: Exception) {
                 throw ProcessingException(ProcessingError.StorageFailed)
@@ -127,6 +154,8 @@ class PhotoProcessingService @Inject constructor(
                 source = request.source,
                 createdAtMs = System.currentTimeMillis(),
                 stampAppearance = settings.appearance,
+                capturedAtMs = capturedAtMs,
+                albumId = album.id,
             )
             try {
                 photoRepository.save(record)
@@ -186,12 +215,24 @@ class PhotoProcessingService @Inject constructor(
             val stamped = StampRenderer.render(bitmap, newDateTime, renderAppearance)
             if (stamped != bitmap) bitmap.recycle()
             try {
-                val bytes = BitmapUtils.compressJpeg(stamped)
+                val rawJpeg = BitmapUtils.compressJpeg(stamped)
+                val stampedBytes = prepareStampedJpegBytes(
+                    rawJpeg = rawJpeg,
+                    dateTime = newDateTime,
+                    syncExif = settings.syncExifDateTime,
+                ).first
+                val dateTakenMs = if (settings.syncExifDateTime) {
+                    TimeAdvance.toEpochMillis(newDateTime)
+                } else {
+                    null
+                }
+                val stampedDir = existing.stampedRelativePath.substringBeforeLast('/')
                 val stampedSaved = try {
                     mediaStoreStorage.saveBytes(
-                        bytes = bytes,
-                        relativeDir = StoragePaths.STAMPED,
+                        bytes = stampedBytes,
+                        relativeDir = stampedDir,
                         displayName = existing.stampedRelativePath.substringAfterLast('/'),
+                        dateTakenMs = dateTakenMs,
                     )
                 } catch (_: Exception) {
                     throw ProcessingException(ProcessingError.StorageFailed)
@@ -231,19 +272,22 @@ class PhotoProcessingService @Inject constructor(
         uris: List<Uri>,
         baseDateTime: LocalDateTime,
         source: PhotoSource,
+        albumId: String? = null,
         onProgress: (Int, Int, BatchItemResult) -> Unit = { _, _, _ -> },
     ): BatchResult {
         val settings = settingsRepository.settings.first()
         val (ok, error) = BatchValidator.validate(uris.size, uris.size)
         if (!ok) return BatchResult(aborted = true, abortReason = error)
 
+        val resolvedAlbumId = albumId ?: AlbumDefaults.ID
+        val album = albumRepository.getAlbum(resolvedAlbumId) ?: albumRepository.ensureDefaultAlbum()
+        val originalDir = resolveOriginalsDir(album, source, StoragePaths.IMPORTED_ORIGINALS)
+        val stampedDir = StoragePaths.stampedDirForAlbum(album.slug)
+        val advanceContext = TimeAdvanceContext.from(settings)
+
         visibilityManager.ensureOriginalsHidden()
         visibilityManager.applyRootVisibility(settings)
-        var current = if (settings.randomizeSeconds) {
-            TimeAdvance.randomizeSeconds(baseDateTime)
-        } else {
-            baseDateTime
-        }
+        var current = baseDateTime
 
         val items = mutableListOf<BatchItemResult>()
         var seq = 1
@@ -257,8 +301,10 @@ class PhotoProcessingService @Inject constructor(
                     sourceUri = uri,
                     dateTime = current,
                     source = source,
-                    originalDir = StoragePaths.IMPORTED_ORIGINALS,
-                    displayName = "%02d.jpg".format(seq++),
+                    originalDir = originalDir,
+                    stampedDir = stampedDir,
+                    displayName = SequenceFileName.stampedName(seq++, "jpg"),
+                    albumId = album.id,
                 ),
             )
             items.add(
@@ -273,18 +319,13 @@ class PhotoProcessingService @Inject constructor(
             )
             onProgress(index + 1, uris.size, items.last())
             if (index < uris.lastIndex) {
-                current = TimeAdvance.advance(
-                    current = current,
-                    minSeconds = settings.offsetMinSeconds,
-                    maxSeconds = settings.offsetMaxSeconds,
-                    randomizeSeconds = settings.randomizeSeconds,
-                )
+                current = TimeAdvance.advance(current, advanceContext)
             }
         }
 
         return BatchResult(
             items = items,
-            outputDir = StoragePaths.STAMPED,
+            outputDir = stampedDir,
         )
     }
 
@@ -331,5 +372,29 @@ class PhotoProcessingService @Inject constructor(
     ): StampAppearance {
         val base = override ?: stored
         return StampAppearanceMerger.forRender(base, settings.appearance)
+    }
+
+    private fun prepareStampedJpegBytes(
+        rawJpeg: ByteArray,
+        dateTime: LocalDateTime,
+        syncExif: Boolean,
+    ): Pair<ByteArray, Long?> {
+        if (!syncExif) return rawJpeg to null
+        val stampedMs = TimeAdvance.toEpochMillis(dateTime)
+        return BitmapUtils.applyStampDateTimeExif(rawJpeg, dateTime) to stampedMs
+    }
+
+    private fun resolveOriginalsDir(
+        album: Album,
+        source: PhotoSource,
+        requestedDir: String,
+    ): String {
+        if (album.slug.isBlank() && source == PhotoSource.IMPORT) {
+            return StoragePaths.IMPORTED_ORIGINALS
+        }
+        if (requestedDir != StoragePaths.ORIGINALS && requestedDir != StoragePaths.IMPORTED_ORIGINALS) {
+            return requestedDir
+        }
+        return StoragePaths.originalsDirForAlbum(album.slug)
     }
 }

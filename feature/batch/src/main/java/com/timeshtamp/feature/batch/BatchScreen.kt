@@ -4,9 +4,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -14,6 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,6 +78,17 @@ fun BatchScreen(
 
     TimeshtampScreenScaffold(title = "Импорт фото") { padding ->
         TimeshtampScrollColumn(padding = padding) {
+            if (uiState.albums.isNotEmpty()) {
+                TimeshtampSectionCard {
+                    AlbumPicker(
+                        albums = uiState.albums,
+                        selectedAlbumId = uiState.selectedAlbumId,
+                        enabled = !uiState.processing,
+                        onSelect = viewModel::selectAlbum,
+                    )
+                }
+            }
+
             TimeshtampSectionCard {
                 DateTimeStampField(
                     stampText = uiState.stampText,
@@ -140,6 +157,47 @@ fun BatchScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumPicker(
+    albums: List<com.timeshtamp.core.domain.Album>,
+    selectedAlbumId: String,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedName = albums.firstOrNull { it.id == selectedAlbumId }?.name ?: "Альбом"
+
+    Column(verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionInnerSpacing)) {
+        TimeshtampSectionHeader(
+            title = "Альбом",
+            subtitle = "Фото будут сохранены в выбранный альбом",
+        )
+        Box {
+            Button(
+                onClick = { if (enabled) expanded = true },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(selectedName)
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+            ) {
+                albums.forEach { album ->
+                    DropdownMenuItem(
+                        text = { Text(album.name) },
+                        onClick = {
+                            onSelect(album.id)
+                            expanded = false
+                        },
+                    )
                 }
             }
         }

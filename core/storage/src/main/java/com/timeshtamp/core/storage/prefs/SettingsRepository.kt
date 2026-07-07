@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import com.timeshtamp.core.domain.AppThemeMode
+import com.timeshtamp.core.domain.GallerySortMode
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeAdvance
 import com.timeshtamp.core.domain.TimeOffsetLimits
@@ -40,6 +41,28 @@ class SettingsRepository @Inject constructor(
         readLastStampDateTime(prefs)
     }
 
+    val gallerySortMode: Flow<GallerySortMode> = context.dataStore.data.map { prefs ->
+        readGallerySortMode(prefs)
+    }
+
+    val selectedAlbumId: Flow<String?> = context.dataStore.data.map { prefs ->
+        prefs[SettingsRepositoryKeys.selectedAlbumId]
+    }
+
+    suspend fun setGallerySortMode(mode: GallerySortMode) {
+        context.dataStore.edit { it[SettingsRepositoryKeys.gallerySortMode] = mode.name }
+    }
+
+    suspend fun setSelectedAlbumId(albumId: String?) {
+        context.dataStore.edit { prefs ->
+            if (albumId == null) {
+                prefs.remove(SettingsRepositoryKeys.selectedAlbumId)
+            } else {
+                prefs[SettingsRepositoryKeys.selectedAlbumId] = albumId
+            }
+        }
+    }
+
     suspend fun setLastStampDateTime(dateTime: LocalDateTime) {
         context.dataStore.edit {
             it[SettingsRepositoryKeys.lastStampDateTimeMs] = TimeAdvance.toEpochMillis(dateTime)
@@ -63,6 +86,7 @@ class SettingsRepository @Inject constructor(
             prefs[SettingsRepositoryKeys.randomizeSeconds] = updated.randomizeSeconds
             prefs[SettingsRepositoryKeys.hideAll] = updated.hideAllFromGallery
             prefs[SettingsRepositoryKeys.syncExif] = updated.syncExifDateTime
+            writeLunchBreak(prefs, updated.lunchBreak)
             writeAppearance(prefs, updated.appearance)
         }
     }
