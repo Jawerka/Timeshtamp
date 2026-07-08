@@ -2,7 +2,9 @@ package com.timeshtamp.feature.gallery
 
 import android.content.Intent
 import android.net.Uri
-import com.timeshtamp.core.storage.SavedPdf
+import com.timeshtamp.core.storage.BatchCompressResult
+import com.timeshtamp.core.storage.CompressProgress
+import com.timeshtamp.core.storage.CompressStampResult
 import com.timeshtamp.core.domain.Album
 import com.timeshtamp.core.domain.AlbumDefaults
 import com.timeshtamp.core.domain.GallerySortMode
@@ -15,11 +17,13 @@ import com.timeshtamp.core.storage.PhotoPdfExporter
 import com.timeshtamp.core.storage.PhotoProcessingService
 import com.timeshtamp.core.storage.PhotoRenameService
 import com.timeshtamp.core.storage.PhotoRepository
+import com.timeshtamp.core.storage.SavedPdf
 import com.timeshtamp.core.storage.prefs.SettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -180,6 +184,137 @@ class GalleryViewModelTest {
         assertEquals("application/pdf", shareIntent!!.type)
         assertEquals(pdfUri, shareIntent!!.getParcelableExtra(Intent.EXTRA_STREAM))
         assertTrue(viewModel.uiState.value.message!!.contains("PDF сохранён"))
+        assertFalse(viewModel.uiState.value.isProcessing)
+    }
+
+    @Test
+    fun confirmBatchCompress_callsServiceAndShowsSummary() = runTest {
+        coEvery {
+            photoProcessingService.compressStampedPhotos(
+                photoIds = listOf("a", "b"),
+                shouldContinue = any(),
+                onProgress = any(),
+            )
+        } returns BatchCompressResult(successCount = 2, failureCount = 0)
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
+        viewModel.enterSelectionMode(photoA.id)
+        viewModel.toggleSelection(photoB.id)
+
+        viewModel.confirmBatchCompress()
+        advanceUntilIdle()
+
+        coVerify {
+            photoProcessingService.compressStampedPhotos(
+                photoIds = listOf("a", "b"),
+                shouldContinue = any(),
+                onProgress = any(),
+            )
+        }
+        assertEquals("Сжато: 2", viewModel.uiState.value.message)
+        assertFalse(viewModel.uiState.value.isProcessing)
+        assertFalse(viewModel.uiState.value.selectionMode)
+        assertTrue(viewModel.compressState.value.finished)
+    }
+
+    @Test
+    fun confirmBatchCompress_updatesProgress() = runTest {
+        val progressSlot = slot<(CompressProgress) -> Unit>()
+        coEvery {
+            photoProcessingService.compressStampedPhotos(
+                photoIds = listOf("a", "b"),
+                shouldContinue = any(),
+                onProgress = capture(progressSlot),
+            )
+        } answers {
+            progressSlot.captured(CompressProgress(current = 1, total = 2))
+            progressSlot.captured(CompressProgress(current = 2, total = 2))
+            BatchCompressResult(successCount = 2, failureCount = 0)
+        }
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
+        viewModel.enterSelectionMode(photoA.id)
+        viewModel.toggleSelection(photoB.id)
+
+        viewModel.confirmBatchCompress()
+        advanceUntilIdle()
+
+        assertEquals(2, viewModel.compressState.value.current)
+        assertEquals(2, viewModel.compressState.value.total)
+    }
+
+    @Test
+    fun confirmBatchCompress_inCustomAlbum_compressesSelectedPhotos() = runTest {
+        val customAlbumId = "vacation"
+        val customAlbum = Album(
+            id = customAlbumId,
+            name = "Отпуск",
+            slug = "vacation",
+            createdAtMs = 2L,
+        )
+        val customPhotosFlow = MutableStateFlow(listOf(photoA, photoB))
+        every { photoRepository.observePhotosInAlbum(customAlbumId) } returns customPhotosFlow
+        coEvery { albumRepository.getAlbum(customAlbumId) } returns customAlbum
+        coEvery {
+            photoProcessingService.compressStampedPhotos(
+                photoIds = listOf("a", "b"),
+                shouldContinue = any(),
+                onProgress = any(),
+            )
+        } returns BatchCompressResult(successCount = 2, failureCount = 0)
+
+        viewModel.openAlbum(customAlbumId)
+        advanceUntilIdle()
+        viewModel.enterSelectionMode(photoA.id)
+        viewModel.toggleSelection(photoB.id)
+
+        viewModel.confirmBatchCompress()
+        advanceUntilIdle()
+
+        assertEquals(customAlbumId, viewModel.uiState.value.currentAlbumId)
+        coVerify {
+            photoProcessingService.compressStampedPhotos(
+                photoIds = listOf("a", "b"),
+                shouldContinue = any(),
+                onProgress = any(),
+            )
+        }
+        assertEquals("Сжато: 2", viewModel.uiState.value.message)
+    }
+
+    @Test
+    fun startPhotoSelection_inAlbum_entersSelectionModeWithoutPreselection() = runTest {
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
+
+        viewModel.startPhotoSelection()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.selectionMode)
+        assertTrue(state.selectedIds.isEmpty())
+        assertEquals(AlbumDefaults.ID, state.currentAlbumId)
+    }
+
+    @Test
+    fun compressCurrentPhoto_showsSummary() = runTest {
+        coEvery { photoProcessingService.compressStampedPhoto("a") } returns Result.success(
+            CompressStampResult(
+                photo = photoA.copy(stampCompressed = true),
+                outputMegapixels = 3.5f,
+                outputBytes = 380 * 1024,
+                targetMet = true,
+            ),
+        )
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
+        viewModel.openViewer(photoA)
+
+        viewModel.compressCurrentPhoto()
+        advanceUntilIdle()
+
+        coVerify { photoProcessingService.compressStampedPhoto("a") }
+        assertTrue(viewModel.uiState.value.message!!.contains("Сжато"))
         assertFalse(viewModel.uiState.value.isProcessing)
     }
 

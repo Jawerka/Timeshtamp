@@ -9,6 +9,7 @@ import com.timeshtamp.core.domain.StampFontSizeSteps
 import com.timeshtamp.core.domain.StampLayoutLimits
 import com.timeshtamp.core.domain.StampLayoutMigration
 import com.timeshtamp.core.domain.StampPresetDefaults
+import com.timeshtamp.core.domain.StampCompressionSettings
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeOffsetLimits
 
@@ -104,6 +105,8 @@ internal object SettingsRepositoryKeys {
     val lunchEndMinutes = androidx.datastore.preferences.core.intPreferencesKey("lunch_end_minutes")
     val gallerySortMode = androidx.datastore.preferences.core.stringPreferencesKey("gallery_sort_mode")
     val selectedAlbumId = androidx.datastore.preferences.core.stringPreferencesKey("selected_album_id")
+    val compressionTargetMegapixels = androidx.datastore.preferences.core.floatPreferencesKey("compression_target_megapixels")
+    val compressionTargetSizeKb = androidx.datastore.preferences.core.intPreferencesKey("compression_target_size_kb")
 }
 
 internal fun readStampSettings(prefs: androidx.datastore.preferences.core.Preferences): StampSettings {
@@ -129,7 +132,28 @@ internal fun readStampSettings(prefs: androidx.datastore.preferences.core.Prefer
         syncExifDateTime = prefs[SettingsRepositoryKeys.syncExif] ?: true,
         lunchBreak = readLunchBreak(prefs),
         appearance = readAppearance(prefs),
+        compression = readCompression(prefs),
     )
+}
+
+internal fun writeCompression(
+    prefs: androidx.datastore.preferences.core.MutablePreferences,
+    compression: StampCompressionSettings,
+) {
+    val normalized = compression.normalized()
+    prefs[SettingsRepositoryKeys.compressionTargetMegapixels] = normalized.targetMegapixels
+    prefs[SettingsRepositoryKeys.compressionTargetSizeKb] = normalized.targetSizeKb
+}
+
+internal fun readCompression(prefs: androidx.datastore.preferences.core.Preferences): StampCompressionSettings {
+    val megapixels = prefs[SettingsRepositoryKeys.compressionTargetMegapixels]
+        ?: StampCompressionSettings.DEFAULT_TARGET_MEGAPIXELS
+    val sizeKb = prefs[SettingsRepositoryKeys.compressionTargetSizeKb]
+        ?: StampCompressionSettings.DEFAULT_TARGET_SIZE_KB
+    return StampCompressionSettings(
+        targetMegapixels = megapixels,
+        targetSizeKb = sizeKb,
+    ).normalized()
 }
 
 internal fun readGallerySortMode(prefs: androidx.datastore.preferences.core.Preferences): GallerySortMode {

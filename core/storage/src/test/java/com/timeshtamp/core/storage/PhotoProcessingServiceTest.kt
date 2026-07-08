@@ -6,6 +6,7 @@ import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.PhotoSource
 import com.timeshtamp.core.domain.ProcessingError
 import com.timeshtamp.core.domain.ProcessingException
+import com.timeshtamp.core.domain.StampCompressionSettings
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeAdvance
 import com.timeshtamp.core.domain.toProcessingError
@@ -19,6 +20,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import io.mockk.slot
 import java.io.ByteArrayInputStream
 import java.time.LocalDateTime
 import kotlinx.coroutines.flow.flowOf
@@ -51,6 +53,10 @@ class PhotoProcessingServiceTest {
 
     private val jpegBytes = BitmapUtils.compressJpeg(
         Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888),
+    )
+
+    private val largeJpegBytes = BitmapUtils.compressJpeg(
+        Bitmap.createBitmap(3000, 2000, Bitmap.Config.ARGB_8888),
     )
 
     private val samplePhoto = PhotoRecord(
@@ -315,6 +321,58 @@ class PhotoProcessingServiceTest {
         assertTrue(result.aborted)
         assertTrue(result.abortReason?.contains("999") == true)
         coVerify(exactly = 0) { mediaStore.saveBytes(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun compressStampedPhoto_readsOriginalAndSetsFlag() = runTest {
+        val compression = StampCompressionSettings(targetMegapixels = 3f, targetSizeKb = 300)
+        every { settingsRepository.settings } returns flowOf(StampSettings(compression = compression))
+        val originalUriSlot = slot<Uri>()
+        val newStamped = SavedImage(
+            uri = Uri.parse("content://media/stamped-new"),
+            relativePath = "DCIM/Timeshtamp/stamped/x.jpg",
+            displayName = "x.jpg",
+        )
+        coEvery { photoRepository.getPhoto("photo-1") } returns samplePhoto
+        coEvery { mediaStore.openInputStream(capture(originalUriSlot)) } returns
+            ByteArrayInputStream(largeJpegBytes)
+        coEvery {
+            mediaStore.saveBytes(any(), "DCIM/Timeshtamp/stamped", "x.jpg", any(), any())
+        } returns newStamped
+
+        val outcome = service.compressStampedPhoto("photo-1")
+
+        assertTrue(outcome.isSuccess)
+        assertEquals(Uri.parse(samplePhoto.originalContentUri), originalUriSlot.captured)
+        coVerify {
+            photoRepository.save(match { it.stampCompressed && it.id == "photo-1" })
+        }
+        verify { mediaStore.delete(Uri.parse(samplePhoto.stampedContentUri)) }
+    }
+
+    @Test
+    fun restamp_whenStampCompressed_recompressesStampedCopy() = runTest {
+        val compression = StampCompressionSettings(targetMegapixels = 2f, targetSizeKb = 200)
+        every { settingsRepository.settings } returns flowOf(StampSettings(compression = compression))
+        val compressedPhoto = samplePhoto.copy(stampCompressed = true)
+        val bytesSlot = slot<ByteArray>()
+        val newStamped = SavedImage(
+            uri = Uri.parse("content://media/stamped-new"),
+            relativePath = "DCIM/Timeshtamp/stamped/x.jpg",
+            displayName = "x.jpg",
+        )
+        coEvery { photoRepository.getPhoto("photo-1") } returns compressedPhoto
+        coEvery { mediaStore.openInputStream(Uri.parse(compressedPhoto.originalContentUri)) } returns
+            ByteArrayInputStream(largeJpegBytes)
+        coEvery {
+            mediaStore.saveBytes(capture(bytesSlot), "DCIM/Timeshtamp/stamped", "x.jpg", any(), any())
+        } returns newStamped
+
+        val outcome = service.restamp("photo-1", LocalDateTime.of(2026, 6, 1, 10, 0, 0))
+
+        assertTrue(outcome.isSuccess)
+        assertTrue(bytesSlot.captured.size <= compression.targetSizeBytes)
+        coVerify { photoRepository.save(match { it.stampCompressed }) }
     }
 
     @Test

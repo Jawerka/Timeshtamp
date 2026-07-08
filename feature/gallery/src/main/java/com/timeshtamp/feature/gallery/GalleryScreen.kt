@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -49,6 +50,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
@@ -79,6 +81,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.timeshtamp.core.domain.AlbumDefaults
 import com.timeshtamp.core.domain.GallerySortMode
+import com.timeshtamp.core.domain.StampCompressionSettings
 import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.StampFormat
 import com.timeshtamp.core.domain.TimeAdvance
@@ -94,6 +97,8 @@ fun GalleryScreen(
     viewModel: GalleryViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val compressState by viewModel.compressState.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -102,6 +107,7 @@ fun GalleryScreen(
     var newAlbumName by rememberSaveable { mutableStateOf("") }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var albumMenuExpanded by remember { mutableStateOf(false) }
+    var selectionMenuExpanded by remember { mutableStateOf(false) }
 
     fun refreshMediaReadPermission() {
         hasMediaReadPermission = context.hasMediaReadPermission()
@@ -147,6 +153,12 @@ fun GalleryScreen(
         }
     }
 
+    LaunchedEffect(uiState.selectionMode) {
+        if (!uiState.selectionMode) {
+            selectionMenuExpanded = false
+        }
+    }
+
     androidx.activity.compose.BackHandler(enabled = uiState.selectionMode) {
         viewModel.exitSelectionMode()
     }
@@ -173,6 +185,7 @@ fun GalleryScreen(
                 {
                     TimeshtampTopAppBar(
                         title = GalleryLabels.selectedCount(uiState.selectedCount),
+                        subtitle = uiState.currentAlbumName?.let { "Альбом: $it" },
                         navigationIcon = {
                             IconButton(onClick = viewModel::exitSelectionMode) {
                                 Icon(Icons.Default.Close, contentDescription = "Отмена")
@@ -180,48 +193,103 @@ fun GalleryScreen(
                         },
                         actions = {
                             if (uiState.selectedCount < uiState.photos.size) {
-                                TextButton(onClick = viewModel::selectAll) { Text("Все") }
+                                TextButton(
+                                    onClick = viewModel::selectAll,
+                                    enabled = !uiState.isProcessing,
+                                ) { Text("Все") }
                             }
-                            IconButton(
-                                onClick = {
-                                    if (context.hasMediaReadPermission()) {
-                                        viewModel.exportSelectedToPdf { intent ->
-                                            context.startActivity(Intent.createChooser(intent, "Поделиться"))
-                                        }
-                                    } else {
-                                        scope.launch {
-                                            snackbar.showSnackbar("Нужен доступ к фото для экспорта PDF")
-                                        }
-                                        mediaReadPermissionLauncher.launch(mediaReadPermissions())
+                            val hasSelection = uiState.selectedCount > 0
+                            val actionsEnabled = hasSelection && !uiState.isProcessing
+                            Box {
+                                IconButton(
+                                    onClick = { selectionMenuExpanded = true },
+                                    enabled = !uiState.isProcessing,
+                                ) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "Действия")
+                                }
+                                DropdownMenu(
+                                    expanded = selectionMenuExpanded,
+                                    onDismissRequest = { selectionMenuExpanded = false },
+                                ) {
+                                    if (!hasSelection) {
+                                        DropdownMenuItem(
+                                            text = { Text("Выберите одно или несколько фото") },
+                                            onClick = { selectionMenuExpanded = false },
+                                            enabled = false,
+                                        )
                                     }
-                                },
-                                enabled = uiState.selectedCount > 0 && !uiState.isProcessing,
-                            ) {
-                                Icon(Icons.Outlined.PictureAsPdf, contentDescription = "PDF")
-                            }
-                            IconButton(
-                                onClick = {
-                                    viewModel.shareSelectedIntent()?.let {
-                                        context.startActivity(Intent.createChooser(it, "Поделиться"))
-                                    }
-                                },
-                                enabled = uiState.selectedCount > 0 && !uiState.isProcessing,
-                            ) {
-                                Icon(Icons.Default.Share, contentDescription = "Поделиться")
-                            }
-                            IconButton(
-                                onClick = viewModel::openBatchDeleteDialog,
-                                enabled = uiState.selectedCount > 0 && !uiState.isProcessing,
-                            ) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "Удалить",
-                                    tint = if (uiState.selectedCount > 0) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                                    },
-                                )
+                                    DropdownMenuItem(
+                                        text = { Text("Сжать") },
+                                        onClick = {
+                                            selectionMenuExpanded = false
+                                            if (context.hasMediaReadPermission()) {
+                                                viewModel.openBatchCompressDialog()
+                                            } else {
+                                                scope.launch {
+                                                    snackbar.showSnackbar("Нужен доступ к фото для сжатия")
+                                                }
+                                                mediaReadPermissionLauncher.launch(mediaReadPermissions())
+                                            }
+                                        },
+                                        enabled = actionsEnabled,
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.Compress, contentDescription = null)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Экспорт в PDF") },
+                                        onClick = {
+                                            selectionMenuExpanded = false
+                                            if (context.hasMediaReadPermission()) {
+                                                viewModel.exportSelectedToPdf { intent ->
+                                                    context.startActivity(Intent.createChooser(intent, "Поделиться"))
+                                                }
+                                            } else {
+                                                scope.launch {
+                                                    snackbar.showSnackbar("Нужен доступ к фото для экспорта PDF")
+                                                }
+                                                mediaReadPermissionLauncher.launch(mediaReadPermissions())
+                                            }
+                                        },
+                                        enabled = actionsEnabled,
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.PictureAsPdf, contentDescription = null)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Поделиться") },
+                                        onClick = {
+                                            selectionMenuExpanded = false
+                                            viewModel.shareSelectedIntent()?.let {
+                                                context.startActivity(Intent.createChooser(it, "Поделиться"))
+                                            }
+                                        },
+                                        enabled = actionsEnabled,
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Share, contentDescription = null)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Удалить",
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        },
+                                        onClick = {
+                                            selectionMenuExpanded = false
+                                            viewModel.openBatchDeleteDialog()
+                                        },
+                                        enabled = actionsEnabled,
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                            )
+                                        },
+                                    )
+                                }
                             }
                         },
                     )
@@ -257,15 +325,23 @@ fun GalleryScreen(
                             ) {
                                 Text("01…", style = MaterialTheme.typography.labelLarge)
                             }
-                            if (uiState.currentAlbumId != AlbumDefaults.ID) {
-                                Box {
-                                    IconButton(onClick = { albumMenuExpanded = true }) {
-                                        Icon(Icons.Default.MoreVert, contentDescription = "Ещё")
-                                    }
-                                    DropdownMenu(
-                                        expanded = albumMenuExpanded,
-                                        onDismissRequest = { albumMenuExpanded = false },
-                                    ) {
+                            Box {
+                                IconButton(onClick = { albumMenuExpanded = true }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "Ещё")
+                                }
+                                DropdownMenu(
+                                    expanded = albumMenuExpanded,
+                                    onDismissRequest = { albumMenuExpanded = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Выбрать фото") },
+                                        onClick = {
+                                            albumMenuExpanded = false
+                                            viewModel.startPhotoSelection()
+                                        },
+                                        enabled = uiState.photos.isNotEmpty() && !uiState.isProcessing,
+                                    )
+                                    if (uiState.currentAlbumId != AlbumDefaults.ID) {
                                         DropdownMenuItem(
                                             text = { Text("Удалить альбом") },
                                             onClick = {
@@ -431,6 +507,36 @@ fun GalleryScreen(
         )
     }
 
+    if (uiState.showBatchCompressDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::closeBatchCompressDialog,
+            title = { Text("Сжать выбранные фото?") },
+            text = {
+                Text(
+                    "${uiState.selectedCount} ${GalleryLabels.deleteConfirmWord(uiState.selectedCount)} " +
+                        "будут перештампованы и сжаты по настройкам " +
+                        "(${StampCompressionSettings.formatMegapixels(settings.compression.targetMegapixels)}, " +
+                        "${StampCompressionSettings.formatSizeKb(settings.compression.targetSizeKb)}). " +
+                        "Оригиналы не изменятся.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmBatchCompress) { Text("Сжать") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::closeBatchCompressDialog) { Text("Отмена") }
+            },
+        )
+    }
+
+    if (compressState.visible) {
+        CompressProgressDialog(
+            state = compressState,
+            onCancel = viewModel::cancelCompress,
+            onDismiss = viewModel::dismissCompressResult,
+        )
+    }
+
     if (uiState.showDeleteAlbumDialog) {
         AlertDialog(
             onDismissRequest = viewModel::closeDeleteAlbumDialog,
@@ -463,6 +569,16 @@ fun GalleryScreen(
             onShare = {
                 viewModel.shareIntent()?.let {
                     context.startActivity(Intent.createChooser(it, "Поделиться"))
+                }
+            },
+            onCompress = {
+                if (context.hasMediaReadPermission()) {
+                    viewModel.compressCurrentPhoto()
+                } else {
+                    scope.launch {
+                        snackbar.showSnackbar("Нужен доступ к фото для сжатия")
+                    }
+                    mediaReadPermissionLauncher.launch(mediaReadPermissions())
                 }
             },
             onOpenDateTime = viewModel::openDateTimeSheet,
@@ -576,6 +692,47 @@ private fun sortModeLabel(mode: GallerySortMode): String = when (mode) {
     GallerySortMode.ASSIGNED_ASC -> "Время штампа (старые)"
     GallerySortMode.CAPTURED_DESC -> "Реальное время (новые)"
     GallerySortMode.CAPTURED_ASC -> "Реальное время (старые)"
+}
+
+@Composable
+private fun CompressProgressDialog(
+    state: CompressUiState,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!state.running) onDismiss() },
+        title = {
+            Text(if (state.running) "Сжимаем…" else "Сжатие завершено")
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionInnerSpacing)) {
+                if (state.running) {
+                    LinearProgressIndicator(
+                        progress = { state.progress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Сжато ${state.current} из ${state.total}")
+                } else {
+                    Text(state.message.orEmpty())
+                    if (state.failureCount > 0) {
+                        Text(
+                            "Ошибок: ${state.failureCount}",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (state.running) {
+                TextButton(onClick = onCancel) { Text("Отмена") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("Закрыть") }
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

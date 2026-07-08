@@ -73,6 +73,13 @@ class PhotoDaoTest {
         assertEquals("a", sorted.first().id)
     }
 
+    @Test
+    fun upsert_persistsStampCompressed() = runTest {
+        val record = sampleRecord("compressed").copy(stampCompressed = true)
+        dao.upsert(record.toEntity())
+        assertEquals(true, dao.getById("compressed")?.toRecord()?.stampCompressed)
+    }
+
     private fun sampleRecord(
         id: String,
         createdAtMs: Long = 100L,

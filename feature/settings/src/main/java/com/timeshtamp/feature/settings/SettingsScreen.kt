@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.timeshtamp.core.domain.AppThemeMode
 import com.timeshtamp.core.domain.LunchBreakSettings
 import com.timeshtamp.core.domain.TimeOffsetLimits
+import com.timeshtamp.core.domain.StampCompressionSettings
 import com.timeshtamp.core.ui.TimeshtampDimens
 import com.timeshtamp.core.ui.components.StampSettingsPreview
 import com.timeshtamp.core.ui.components.TimeshtampScreenScaffold
@@ -142,6 +143,58 @@ fun SettingsScreen(
                     }
                     Text(
                         "Применить текущий стиль ко всем уже сохранённым фото.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            TimeshtampSectionCard {
+                Column(verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionInnerSpacing)) {
+                    TimeshtampSectionHeader(
+                        title = "Сжатие stamped",
+                        subtitle = "Целевые параметры для кнопки «Сжать» в галерее",
+                    )
+                    Text(
+                        "Разрешение: ${StampCompressionSettings.formatMegapixels(settings.compression.targetMegapixels)}",
+                    )
+                    Slider(
+                        value = settings.compression.targetMegapixels,
+                        onValueChange = { value ->
+                            viewModel.update {
+                                it.copy(
+                                    compression = it.compression.copy(
+                                        targetMegapixels = StampCompressionSettings.snapMegapixels(value),
+                                    ),
+                                )
+                            }
+                        },
+                        valueRange = StampCompressionSettings.MIN_MEGAPIXELS..
+                            StampCompressionSettings.MAX_MEGAPIXELS,
+                        steps = StampCompressionSettings.megapixelSliderSteps(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "Размер: ${StampCompressionSettings.formatSizeKb(settings.compression.targetSizeKb)}",
+                    )
+                    Slider(
+                        value = settings.compression.targetSizeKb.toFloat(),
+                        onValueChange = { value ->
+                            viewModel.update {
+                                it.copy(
+                                    compression = it.compression.copy(
+                                        targetSizeKb = StampCompressionSettings.snapSizeKb(value),
+                                    ),
+                                )
+                            }
+                        },
+                        valueRange = StampCompressionSettings.MIN_SIZE_KB.toFloat()..
+                            StampCompressionSettings.MAX_SIZE_KB.toFloat(),
+                        steps = StampCompressionSettings.sizeSliderSteps(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "Применяется по кнопке «Сжать». Качество JPEG не ниже 95%. Оригинал не меняется.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

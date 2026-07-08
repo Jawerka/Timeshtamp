@@ -16,12 +16,15 @@ import com.timeshtamp.core.domain.RegenerateResult
 import com.timeshtamp.core.domain.SequenceFileName
 import com.timeshtamp.core.domain.StampAppearance
 import com.timeshtamp.core.domain.StampAppearanceMerger
+import com.timeshtamp.core.domain.StampCompressionSettings
 import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeAdvance
 import com.timeshtamp.core.domain.TimeAdvanceContext
 import com.timeshtamp.core.domain.toProcessingError
 import com.timeshtamp.core.domain.userMessage
 import com.timeshtamp.core.stamp.BitmapUtils
+import com.timeshtamp.core.stamp.CompressionResult
+import com.timeshtamp.core.stamp.StampCompressionEncoder
 import com.timeshtamp.core.stamp.StampRenderer
 import com.timeshtamp.core.storage.prefs.SettingsRepository
 import java.io.IOException
@@ -40,6 +43,24 @@ data class StampRequest(
     val stampedDir: String = StoragePaths.STAMPED,
     val displayName: String? = null,
     val albumId: String? = null,
+)
+
+data class CompressStampResult(
+    val photo: PhotoRecord,
+    val outputMegapixels: Float,
+    val outputBytes: Int,
+    val targetMet: Boolean,
+)
+
+data class CompressProgress(
+    val current: Int,
+    val total: Int,
+)
+
+data class BatchCompressResult(
+    val successCount: Int,
+    val failureCount: Int,
+    val overLimitCount: Int = 0,
 )
 
 @Singleton
@@ -117,15 +138,17 @@ class PhotoProcessingService @Inject constructor(
             val stampedBitmap = StampRenderer.render(bitmap, request.dateTime, settings.appearance)
             if (stampedBitmap != bitmap) bitmap.recycle()
 
-            val stampedBytes = try {
-                prepareStampedJpegBytes(
-                    rawJpeg = BitmapUtils.compressJpeg(stampedBitmap),
+            val encoded = try {
+                encodeStampedBitmap(
+                    stampedBitmap = stampedBitmap,
                     dateTime = request.dateTime,
                     syncExif = settings.syncExifDateTime,
-                ).first
+                    compression = null,
+                )
             } finally {
                 stampedBitmap.recycle()
             }
+            val stampedBytes = encoded.bytes
 
             val dateTakenMs = if (settings.syncExifDateTime) {
                 TimeAdvance.toEpochMillis(request.dateTime)
@@ -194,6 +217,78 @@ class PhotoProcessingService @Inject constructor(
         }
     }
 
+    suspend fun compressStampedPhoto(photoId: String): Result<CompressStampResult> {
+        return try {
+            Result.success(compressStampedPhotoInternal(photoId))
+        } catch (ex: OutOfMemoryError) {
+            throw ex
+        } catch (ex: ProcessingException) {
+            Result.failure(ex)
+        } catch (ex: IllegalArgumentException) {
+            Result.failure(ProcessingException(ex.toProcessingError()))
+        } catch (ex: IOException) {
+            Result.failure(ProcessingException(ProcessingError.StorageFailed))
+        } catch (ex: Exception) {
+            Result.failure(ProcessingException(ProcessingError.Unknown(ex)))
+        }
+    }
+
+    suspend fun compressStampedPhotos(
+        photoIds: List<String>,
+        shouldContinue: () -> Boolean = { true },
+        onProgress: (CompressProgress) -> Unit = {},
+    ): BatchCompressResult {
+        var successCount = 0
+        var failureCount = 0
+        var overLimitCount = 0
+        photoIds.forEachIndexed { index, photoId ->
+            if (!shouldContinue()) return BatchCompressResult(
+                successCount = successCount,
+                failureCount = failureCount,
+                overLimitCount = overLimitCount,
+            )
+            val outcome = compressStampedPhoto(photoId)
+            if (outcome.isSuccess) {
+                successCount++
+                if (outcome.getOrNull()?.targetMet == false) {
+                    overLimitCount++
+                }
+            } else {
+                failureCount++
+            }
+            onProgress(CompressProgress(current = index + 1, total = photoIds.size))
+        }
+        return BatchCompressResult(
+            successCount = successCount,
+            failureCount = failureCount,
+            overLimitCount = overLimitCount,
+        )
+    }
+
+    private suspend fun compressStampedPhotoInternal(photoId: String): CompressStampResult {
+        val existing = photoRepository.getPhoto(photoId)
+            ?: throw ProcessingException(ProcessingError.NotFound)
+        val settings = settingsRepository.settings.first()
+        val dateTime = TimeAdvance.fromEpochMillis(existing.appliedTimestampMs)
+        val renderAppearance = resolveAppearance(existing.stampAppearance, settings, null)
+        val reencoded = reencodeStampedFromOriginal(
+            existing = existing,
+            dateTime = dateTime,
+            renderAppearance = renderAppearance,
+            settings = settings,
+            applyCompression = true,
+            stampCompressed = true,
+        )
+        val compression = reencoded.compression
+            ?: throw ProcessingException(ProcessingError.Unknown(IllegalStateException("Compression result missing")))
+        return CompressStampResult(
+            photo = reencoded.photo,
+            outputMegapixels = compression.outputMegapixels,
+            outputBytes = compression.outputBytes,
+            targetMet = compression.targetMet,
+        )
+    }
+
     private suspend fun restampInternal(
         photoId: String,
         newDateTime: LocalDateTime,
@@ -201,9 +296,27 @@ class PhotoProcessingService @Inject constructor(
     ): PhotoRecord {
         val existing = photoRepository.getPhoto(photoId)
             ?: throw ProcessingException(ProcessingError.NotFound)
-        val originalUri = Uri.parse(existing.originalContentUri)
         val settings = settingsRepository.settings.first()
         val renderAppearance = resolveAppearance(existing.stampAppearance, settings, appearance)
+        return reencodeStampedFromOriginal(
+            existing = existing,
+            dateTime = newDateTime,
+            renderAppearance = renderAppearance,
+            settings = settings,
+            applyCompression = existing.stampCompressed,
+            stampCompressed = existing.stampCompressed,
+        ).photo
+    }
+
+    private suspend fun reencodeStampedFromOriginal(
+        existing: PhotoRecord,
+        dateTime: LocalDateTime,
+        renderAppearance: StampAppearance,
+        settings: StampSettings,
+        applyCompression: Boolean,
+        stampCompressed: Boolean,
+    ): ReencodeResult {
+        val originalUri = Uri.parse(existing.originalContentUri)
         val oldStampedUri = Uri.parse(existing.stampedContentUri)
 
         return mediaStoreStorage.openInputStream(originalUri).use { input ->
@@ -212,24 +325,24 @@ class PhotoProcessingService @Inject constructor(
             } catch (_: IllegalArgumentException) {
                 throw ProcessingException(ProcessingError.DecodeFailed)
             }
-            val stamped = StampRenderer.render(bitmap, newDateTime, renderAppearance)
+            val stamped = StampRenderer.render(bitmap, dateTime, renderAppearance)
             if (stamped != bitmap) bitmap.recycle()
             try {
-                val rawJpeg = BitmapUtils.compressJpeg(stamped)
-                val stampedBytes = prepareStampedJpegBytes(
-                    rawJpeg = rawJpeg,
-                    dateTime = newDateTime,
+                val encoded = encodeStampedBitmap(
+                    stampedBitmap = stamped,
+                    dateTime = dateTime,
                     syncExif = settings.syncExifDateTime,
-                ).first
+                    compression = if (applyCompression) settings.compression else null,
+                )
                 val dateTakenMs = if (settings.syncExifDateTime) {
-                    TimeAdvance.toEpochMillis(newDateTime)
+                    TimeAdvance.toEpochMillis(dateTime)
                 } else {
                     null
                 }
                 val stampedDir = existing.stampedRelativePath.substringBeforeLast('/')
                 val stampedSaved = try {
                     mediaStoreStorage.saveBytes(
-                        bytes = stampedBytes,
+                        bytes = encoded.bytes,
                         relativeDir = stampedDir,
                         displayName = existing.stampedRelativePath.substringAfterLast('/'),
                         dateTakenMs = dateTakenMs,
@@ -241,8 +354,9 @@ class PhotoProcessingService @Inject constructor(
                 val updated = existing.copy(
                     stampedContentUri = stampedSaved.uri.toString(),
                     stampedRelativePath = stampedSaved.relativePath,
-                    appliedTimestampMs = TimeAdvance.toEpochMillis(newDateTime),
+                    appliedTimestampMs = TimeAdvance.toEpochMillis(dateTime),
                     stampAppearance = renderAppearance,
+                    stampCompressed = stampCompressed,
                 )
                 try {
                     photoRepository.save(updated)
@@ -254,11 +368,39 @@ class PhotoProcessingService @Inject constructor(
                 if (oldStampedUri.toString() != stampedSaved.uri.toString()) {
                     runCatching { mediaStoreStorage.delete(oldStampedUri) }
                 }
-                updated
+                ReencodeResult(photo = updated, compression = encoded.compression)
             } finally {
                 stamped.recycle()
             }
         }
+    }
+
+    private data class EncodedStamp(
+        val bytes: ByteArray,
+        val compression: CompressionResult?,
+    )
+
+    private data class ReencodeResult(
+        val photo: PhotoRecord,
+        val compression: CompressionResult?,
+    )
+
+    private fun encodeStampedBitmap(
+        stampedBitmap: Bitmap,
+        dateTime: LocalDateTime,
+        syncExif: Boolean,
+        compression: StampCompressionSettings?,
+    ): EncodedStamp {
+        val compressionResult = compression?.let { settings ->
+            StampCompressionEncoder.compress(stampedBitmap, settings)
+        }
+        val rawJpeg = compressionResult?.jpegBytes ?: BitmapUtils.compressJpeg(stampedBitmap)
+        val stampedBytes = prepareStampedJpegBytes(
+            rawJpeg = rawJpeg,
+            dateTime = dateTime,
+            syncExif = syncExif,
+        ).first
+        return EncodedStamp(bytes = stampedBytes, compression = compressionResult)
     }
 
     suspend fun deletePhoto(photoId: String) {

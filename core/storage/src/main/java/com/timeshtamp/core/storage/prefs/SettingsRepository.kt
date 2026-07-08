@@ -88,6 +88,7 @@ class SettingsRepository @Inject constructor(
             prefs[SettingsRepositoryKeys.syncExif] = updated.syncExifDateTime
             writeLunchBreak(prefs, updated.lunchBreak)
             writeAppearance(prefs, updated.appearance)
+            writeCompression(prefs, updated.compression)
         }
     }
 

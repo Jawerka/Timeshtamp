@@ -18,6 +18,7 @@ data class PhotoRecord(
     val stampAppearance: StampAppearance? = null,
     val capturedAtMs: Long? = null,
     val albumId: String? = AlbumDefaults.ID,
+    val stampCompressed: Boolean = false,
 )
 
 data class StampSettings(
@@ -29,6 +30,7 @@ data class StampSettings(
     val syncExifDateTime: Boolean = true,
     val lunchBreak: LunchBreakSettings = LunchBreakSettings(),
     val appearance: StampAppearance = StampPresetDefaults.forPreset(StampPreset.INDUSTRIAL),
+    val compression: StampCompressionSettings = StampCompressionSettings(),
 )
 
 data class BatchItemResult(

@@ -5,9 +5,11 @@ param(
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot\..
 
+Write-Host "Building debug APK..."
+.\gradlew.bat assembleDebug
+
 if (-not (Test-Path $ApkPath)) {
-    Write-Host "APK not found. Building..."
-    .\gradlew.bat assembleDebug
+    throw "APK not found at $ApkPath after build"
 }
 
 adb install -r $ApkPath

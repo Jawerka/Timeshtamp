@@ -5,6 +5,7 @@ sealed class ProcessingError {
     data object NotFound : ProcessingError()
     data object DecodeFailed : ProcessingError()
     data object StorageFailed : ProcessingError()
+    data class CompressionFailed(val maxKb: Int) : ProcessingError()
     data class Unknown(val cause: Throwable?) : ProcessingError()
 }
 
@@ -13,6 +14,7 @@ fun ProcessingError.userMessage(): String = when (this) {
     ProcessingError.NotFound -> "Фото не найдено"
     ProcessingError.DecodeFailed -> "Не удалось прочитать изображение"
     ProcessingError.StorageFailed -> "Ошибка сохранения файла"
+    is ProcessingError.CompressionFailed -> "Не удалось уложиться в $maxKb КБ"
     is ProcessingError.Unknown -> cause?.message ?: "Неизвестная ошибка"
 }
 

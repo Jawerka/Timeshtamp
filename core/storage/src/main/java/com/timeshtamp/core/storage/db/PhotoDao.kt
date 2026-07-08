@@ -25,6 +25,7 @@ data class PhotoEntity(
     val stampAppearance: String? = null,
     val capturedAtMs: Long? = null,
     val albumId: String? = null,
+    val stampCompressed: Boolean = false,
 )
 
 fun PhotoEntity.toRecord(): PhotoRecord = PhotoRecord(
@@ -39,6 +40,7 @@ fun PhotoEntity.toRecord(): PhotoRecord = PhotoRecord(
     stampAppearance = StampAppearanceCodec.decode(stampAppearance),
     capturedAtMs = capturedAtMs,
     albumId = albumId,
+    stampCompressed = stampCompressed,
 )
 
 fun PhotoRecord.toEntity(): PhotoEntity = PhotoEntity(
@@ -53,6 +55,7 @@ fun PhotoRecord.toEntity(): PhotoEntity = PhotoEntity(
     stampAppearance = stampAppearance?.let(StampAppearanceCodec::encode),
     capturedAtMs = capturedAtMs,
     albumId = albumId,
+    stampCompressed = stampCompressed,
 )
 
 @Dao

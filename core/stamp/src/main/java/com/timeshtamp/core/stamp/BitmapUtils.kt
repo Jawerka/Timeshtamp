@@ -12,11 +12,17 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import kotlin.math.sqrt
 
 object BitmapUtils {
     /** Longest edge after decode; 8192 keeps ~50 MP sensors at full resolution. */
     const val MAX_DECODE_DIMENSION = 8192
     const val JPEG_OUTPUT_QUALITY = 100
+
+    data class JpegImageInfo(
+        val width: Int,
+        val height: Int,
+    )
 
     private val exifDateTimeFormatter = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
     private val exifDateTimeParser = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
@@ -74,6 +80,27 @@ object BitmapUtils {
         }
     }
 
+    fun readJpegDimensions(inputStream: InputStream): JpegImageInfo? {
+        return try {
+            val bytes = inputStream.readBytes()
+            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOptions)
+            val rotation = readExifRotation(ByteArrayInputStream(bytes))
+            val width: Int
+            val height: Int
+            if (rotation == 90 || rotation == 270) {
+                width = boundsOptions.outHeight
+                height = boundsOptions.outWidth
+            } else {
+                width = boundsOptions.outWidth
+                height = boundsOptions.outHeight
+            }
+            if (width <= 0 || height <= 0) null else JpegImageInfo(width, height)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun readExifDateTimeMs(bytes: ByteArray, zoneId: ZoneId = ZoneId.systemDefault()): Long? {
         return readExifDateTimeString(bytes)?.let { parseExifDateTimeMs(it, zoneId) }
     }
@@ -118,5 +145,21 @@ object BitmapUtils {
         val stream = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)
         return stream.toByteArray()
+    }
+
+    fun scaleToMegapixels(bitmap: Bitmap, megapixels: Float): Bitmap {
+        if (megapixels <= 0f || bitmap.width <= 0 || bitmap.height <= 0) return bitmap
+        val targetPixels = megapixels * 1_000_000f
+        val currentPixels = bitmap.width.toLong() * bitmap.height
+        if (currentPixels <= targetPixels) return bitmap
+        val scale = sqrt(targetPixels / currentPixels)
+        val newWidth = (bitmap.width * scale).toInt().coerceAtLeast(1)
+        val newHeight = (bitmap.height * scale).toInt().coerceAtLeast(1)
+        if (newWidth == bitmap.width && newHeight == bitmap.height) return bitmap
+        return Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
+    }
+
+    fun megapixelsOf(bitmap: Bitmap): Float {
+        return (bitmap.width.toLong() * bitmap.height) / 1_000_000f
     }
 }

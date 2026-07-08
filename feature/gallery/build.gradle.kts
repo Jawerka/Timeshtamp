@@ -35,6 +35,7 @@ android {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
     implementation(project(":core:domain"))
+    implementation(project(":core:stamp"))
     implementation(project(":core:storage"))
     implementation(project(":core:ui"))
     implementation(project(":feature:settings"))

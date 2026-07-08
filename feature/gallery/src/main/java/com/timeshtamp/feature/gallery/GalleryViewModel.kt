@@ -12,11 +12,15 @@ import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.PhotoSource
 import com.timeshtamp.core.domain.StampAppearance
 import com.timeshtamp.core.domain.StampAppearanceMerger
+import com.timeshtamp.core.domain.StampCompressionSettings
 import com.timeshtamp.core.domain.StampFormat
+import com.timeshtamp.core.domain.StampSettings
 import com.timeshtamp.core.domain.TimeAdvance
 import com.timeshtamp.core.domain.toProcessingError
 import com.timeshtamp.core.domain.userMessage
 import com.timeshtamp.core.storage.AlbumRepository
+import com.timeshtamp.core.storage.BatchCompressResult
+import com.timeshtamp.core.storage.CompressStampResult
 import com.timeshtamp.core.storage.PhotoPdfExporter
 import com.timeshtamp.core.storage.PhotoProcessingService
 import com.timeshtamp.core.storage.PhotoRenameService
@@ -26,6 +30,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDateTime
 import javax.inject.Inject
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +62,7 @@ data class GalleryUiState(
     val selectionMode: Boolean = false,
     val selectedIds: Set<String> = emptySet(),
     val showBatchDeleteDialog: Boolean = false,
+    val showBatchCompressDialog: Boolean = false,
     val showRenameConfirm: Boolean = false,
     val showCreateAlbumDialog: Boolean = false,
     val showDeleteAlbumDialog: Boolean = false,
@@ -73,6 +79,19 @@ data class GalleryUiState(
         get() = currentAlbumId != null
 }
 
+data class CompressUiState(
+    val visible: Boolean = false,
+    val running: Boolean = false,
+    val current: Int = 0,
+    val total: Int = 0,
+    val finished: Boolean = false,
+    val message: String? = null,
+    val failureCount: Int = 0,
+) {
+    val progress: Float
+        get() = if (total == 0) 0f else current.toFloat() / total
+}
+
 @HiltViewModel
 class GalleryViewModel @Inject constructor(
     private val photoRepository: PhotoRepository,
@@ -85,13 +104,23 @@ class GalleryViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(GalleryUiState())
     val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
 
+    private val _compressState = MutableStateFlow(CompressUiState())
+    val compressState: StateFlow<CompressUiState> = _compressState.asStateFlow()
+
     private val currentAlbumId = MutableStateFlow<String?>(null)
     private var photosJob: Job? = null
+    private var compressJob: Job? = null
 
     val sortMode = settingsRepository.gallerySortMode.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = GallerySortMode.ASSIGNED_DESC,
+    )
+
+    val settings = settingsRepository.settings.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = StampSettings(),
     )
 
     init {
@@ -302,6 +331,19 @@ class GalleryViewModel @Inject constructor(
         }
     }
 
+    fun startPhotoSelection() {
+        if (!_uiState.value.inAlbumDetail || _uiState.value.photos.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                selectionMode = true,
+                selectedIds = emptySet(),
+                viewerOpen = false,
+                showBatchDeleteDialog = false,
+                showBatchCompressDialog = false,
+            )
+        }
+    }
+
     fun toggleSelection(photoId: String) {
         _uiState.update { state ->
             if (!state.selectionMode) return@update state
@@ -321,6 +363,7 @@ class GalleryViewModel @Inject constructor(
                 selectionMode = false,
                 selectedIds = emptySet(),
                 showBatchDeleteDialog = false,
+                showBatchCompressDialog = false,
             )
         }
     }
@@ -364,6 +407,131 @@ class GalleryViewModel @Inject constructor(
     }
 
     fun closeBatchDeleteDialog() = _uiState.update { it.copy(showBatchDeleteDialog = false) }
+
+    fun openBatchCompressDialog() {
+        if (_uiState.value.selectedIds.isEmpty()) return
+        _uiState.update { it.copy(showBatchCompressDialog = true) }
+    }
+
+    fun closeBatchCompressDialog() = _uiState.update { it.copy(showBatchCompressDialog = false) }
+
+    fun confirmBatchCompress() {
+        val ids = _uiState.value.photos
+            .filter { it.id in _uiState.value.selectedIds }
+            .map { it.id }
+        if (ids.isEmpty() || _uiState.value.isProcessing) return
+        compressJob?.cancel()
+        compressJob = viewModelScope.launch {
+            _compressState.value = CompressUiState(visible = true, running = true, total = ids.size)
+            _uiState.update { it.copy(isProcessing = true, showBatchCompressDialog = false) }
+            try {
+                val result = photoProcessingService.compressStampedPhotos(
+                    photoIds = ids,
+                    shouldContinue = { isActive },
+                    onProgress = { progress ->
+                        _compressState.update {
+                            it.copy(
+                                current = progress.current,
+                                total = progress.total,
+                                running = true,
+                            )
+                        }
+                    },
+                )
+                val message = buildBatchCompressMessage(result)
+                _compressState.value = CompressUiState(
+                    visible = true,
+                    running = false,
+                    current = ids.size,
+                    total = ids.size,
+                    finished = true,
+                    message = message,
+                    failureCount = result.failureCount,
+                )
+                _uiState.update {
+                    it.copy(
+                        selectionMode = false,
+                        selectedIds = emptySet(),
+                        message = message,
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
+            }
+        }
+    }
+
+    fun compressCurrentPhoto() {
+        val photo = _uiState.value.currentPhoto ?: return
+        if (_uiState.value.isProcessing) return
+        compressJob?.cancel()
+        compressJob = viewModelScope.launch {
+            _compressState.value = CompressUiState(visible = true, running = true, total = 1)
+            _uiState.update { it.copy(isProcessing = true) }
+            try {
+                val settings = settingsRepository.settings.first()
+                val outcome = photoProcessingService.compressStampedPhoto(photo.id)
+                val message = outcome.fold(
+                    onSuccess = { result -> formatCompressResultMessage(result, settings.compression.targetSizeKb) },
+                    onFailure = { ex -> ex.toProcessingError().userMessage() },
+                )
+                _compressState.value = CompressUiState(
+                    visible = true,
+                    running = false,
+                    current = 1,
+                    total = 1,
+                    finished = true,
+                    message = message,
+                    failureCount = if (outcome.isFailure) 1 else 0,
+                )
+                if (outcome.isSuccess) {
+                    _uiState.update { it.copy(message = message) }
+                } else {
+                    _uiState.update { it.copy(message = message) }
+                }
+            } finally {
+                _uiState.update { it.copy(isProcessing = false) }
+            }
+        }
+    }
+
+    fun cancelCompress() {
+        compressJob?.cancel()
+        compressJob = null
+        _compressState.update {
+            it.copy(
+                running = false,
+                finished = true,
+                message = "Сжатие отменено",
+            )
+        }
+        _uiState.update { it.copy(isProcessing = false) }
+    }
+
+    fun dismissCompressResult() {
+        _compressState.value = CompressUiState()
+    }
+
+    private fun buildBatchCompressMessage(result: BatchCompressResult): String {
+        return when {
+            result.successCount == 0 && result.failureCount > 0 -> "Не удалось сжать выбранные фото"
+            result.failureCount == 0 && result.overLimitCount == 0 -> "Сжато: ${result.successCount}"
+            result.failureCount == 0 -> "Сжато: ${result.successCount} (${result.overLimitCount} выше лимита)"
+            else -> "Сжато: ${result.successCount}, ошибок: ${result.failureCount}"
+        }
+    }
+
+    private fun formatCompressResultMessage(result: CompressStampResult, targetSizeKb: Int): String {
+        return if (result.targetMet) {
+            StampCompressionSettings.formatSummary(result.outputMegapixels, result.outputBytes)
+        } else {
+            StampCompressionSettings.formatSummaryWithLimitWarning(
+                megapixels = result.outputMegapixels,
+                bytes = result.outputBytes,
+                targetSizeKb = targetSizeKb,
+            )
+        }
+    }
 
     fun restamp(hour: Int, minute: Int, second: Int, day: Int, month: Int, year: Int) {
         val selected = _uiState.value.currentPhoto ?: return

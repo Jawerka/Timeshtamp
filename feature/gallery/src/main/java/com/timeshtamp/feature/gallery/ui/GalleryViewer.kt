@@ -20,9 +20,12 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.EditCalendar
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +33,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,12 +64,15 @@ import coil.request.ImageRequest
 import com.timeshtamp.core.domain.PhotoRecord
 import com.timeshtamp.core.domain.PhotoSource
 import com.timeshtamp.core.domain.StampAppearance
+import com.timeshtamp.core.domain.StampCompressionSettings
 import com.timeshtamp.core.ui.TimeshtampColors
 import com.timeshtamp.core.ui.TimeshtampDimens
 import com.timeshtamp.core.domain.StampFormat
 import com.timeshtamp.core.domain.TimeAdvance
 import com.timeshtamp.feature.camera.ui.DateWheelSheet
 import com.timeshtamp.feature.camera.ui.TimeWheelSheet
+import com.timeshtamp.feature.gallery.StampedImageInfo
+import com.timeshtamp.feature.gallery.loadStampedImageInfo
 import com.timeshtamp.feature.settings.ui.StampStyleSection
 import java.time.Instant
 import java.time.ZoneId
@@ -89,6 +97,7 @@ fun GalleryViewer(
     onToggleChrome: () -> Unit,
     onClose: () -> Unit,
     onShare: () -> Unit,
+    onCompress: () -> Unit,
     onOpenDateTime: () -> Unit,
     onCloseDateTime: () -> Unit,
     onRestamp: (hour: Int, minute: Int, second: Int, day: Int, month: Int, year: Int) -> Unit,
@@ -176,6 +185,7 @@ fun GalleryViewer(
                     actionsEnabled = !isProcessing,
                     onClose = onClose,
                     onShare = onShare,
+                    onCompress = onCompress,
                     onOpenDateTime = onOpenDateTime,
                     onOpenStampStyle = onOpenStampStyle,
                     onOpenDelete = onOpenDelete,
@@ -343,10 +353,13 @@ private fun ViewerTopBar(
     actionsEnabled: Boolean,
     onClose: () -> Unit,
     onShare: () -> Unit,
+    onCompress: () -> Unit,
     onOpenDateTime: () -> Unit,
     onOpenStampStyle: () -> Unit,
     onOpenDelete: () -> Unit,
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -391,26 +404,75 @@ private fun ViewerTopBar(
                     tint = TimeshtampColors.mediaOnScrim,
                 )
             }
-            IconButton(onClick = onOpenStampStyle, enabled = actionsEnabled) {
-                Icon(
-                    Icons.Outlined.Palette,
-                    contentDescription = "Стиль штампа",
-                    tint = TimeshtampColors.mediaOnScrim,
-                )
-            }
-            IconButton(onClick = onShare, enabled = actionsEnabled) {
-                Icon(
-                    Icons.Outlined.Share,
-                    contentDescription = "Поделиться",
-                    tint = TimeshtampColors.mediaOnScrim,
-                )
-            }
-            IconButton(onClick = onOpenDelete, enabled = actionsEnabled) {
-                Icon(
-                    Icons.Outlined.Delete,
-                    contentDescription = "Удалить",
-                    tint = TimeshtampColors.mediaOnScrim,
-                )
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    enabled = actionsEnabled,
+                ) {
+                    Icon(
+                        Icons.Default.MoreVert,
+                        contentDescription = "Ещё",
+                        tint = TimeshtampColors.mediaOnScrim,
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Стиль штампа") },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenStampStyle()
+                        },
+                        enabled = actionsEnabled,
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Palette, contentDescription = null)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Сжать") },
+                        onClick = {
+                            menuExpanded = false
+                            onCompress()
+                        },
+                        enabled = actionsEnabled,
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Compress, contentDescription = null)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Поделиться") },
+                        onClick = {
+                            menuExpanded = false
+                            onShare()
+                        },
+                        enabled = actionsEnabled,
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Share, contentDescription = null)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Удалить",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenDelete()
+                        },
+                        enabled = actionsEnabled,
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                    )
+                }
             }
         }
     }
@@ -423,6 +485,14 @@ private fun ViewerBottomBar(photo: PhotoRecord) {
     val capturedAt = Instant.ofEpochMilli(realMs)
         .atZone(ZoneId.systemDefault())
         .format(captureFormatter)
+    val context = LocalContext.current
+    var stampedInfo by remember(photo.id, photo.stampedContentUri) {
+        mutableStateOf<StampedImageInfo?>(null)
+    }
+
+    LaunchedEffect(photo.id, photo.stampedContentUri) {
+        stampedInfo = loadStampedImageInfo(context, photo.stampedContentUri)
+    }
 
     Box(
         modifier = Modifier
@@ -441,6 +511,14 @@ private fun ViewerBottomBar(photo: PhotoRecord) {
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
+            stampedInfo?.let { info ->
+                Text(
+                    text = "${info.width}×${info.height} · " +
+                        StampCompressionSettings.formatOutputSize(info.bytes.toInt()),
+                    color = Color.White.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
