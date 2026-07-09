@@ -65,7 +65,7 @@ class StampCompressionEncoderTest {
     fun compress_impossibleTarget_returnsBestEffort() {
         val bitmap = noisyBitmap(2000, 2000)
         try {
-            val settings = StampCompressionSettings(targetMegapixels = 10f, targetSizeKb = 100)
+            val settings = StampCompressionSettings(targetMegapixels = 10f, targetSizeKb = 300)
             val result = StampCompressionEncoder.compress(bitmap, settings)
 
             assertFalse(result.targetMet)

@@ -64,6 +64,7 @@ data class GalleryUiState(
     val showBatchDeleteDialog: Boolean = false,
     val showBatchCompressDialog: Boolean = false,
     val showRenameConfirm: Boolean = false,
+    val showRenameAlbumDialog: Boolean = false,
     val showCreateAlbumDialog: Boolean = false,
     val showDeleteAlbumDialog: Boolean = false,
     val isProcessing: Boolean = false,
@@ -219,6 +220,40 @@ class GalleryViewModel @Inject constructor(
     fun openDeleteAlbumDialog() = _uiState.update { it.copy(showDeleteAlbumDialog = true) }
     fun closeDeleteAlbumDialog() = _uiState.update { it.copy(showDeleteAlbumDialog = false) }
 
+    fun openRenameAlbumDialog() {
+        if (_uiState.value.currentAlbumId == AlbumDefaults.ID) return
+        _uiState.update { it.copy(showRenameAlbumDialog = true) }
+    }
+
+    fun closeRenameAlbumDialog() = _uiState.update { it.copy(showRenameAlbumDialog = false) }
+
+    fun confirmRenameAlbum(name: String) {
+        val albumId = _uiState.value.currentAlbumId ?: return
+        if (albumId == AlbumDefaults.ID || _uiState.value.isProcessing) return
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                albumRepository.renameAlbum(albumId, trimmed)
+            }.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            showRenameAlbumDialog = false,
+                            currentAlbumName = trimmed,
+                            message = "Альбом переименован",
+                        )
+                    }
+                },
+                onFailure = { ex ->
+                    _uiState.update {
+                        it.copy(message = ex.message ?: "Не удалось переименовать альбом")
+                    }
+                },
+            )
+        }
+    }
+
     fun confirmDeleteAlbum() {
         val albumId = _uiState.value.currentAlbumId ?: return
         if (albumId == AlbumDefaults.ID || _uiState.value.isProcessing) return
@@ -251,11 +286,18 @@ class GalleryViewModel @Inject constructor(
 
     fun confirmRenameByOrder() {
         val photos = _uiState.value.photos
+        val albumName = _uiState.value.currentAlbumName.orEmpty()
+        val isDefaultAlbum = _uiState.value.currentAlbumId == AlbumDefaults.ID
         if (photos.isEmpty() || _uiState.value.isProcessing) return
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, showRenameConfirm = false) }
             try {
-                val outcome = photoRenameService.renameBySortOrder(photos, _uiState.value.sortMode)
+                val outcome = photoRenameService.renameBySortOrder(
+                    photos = photos,
+                    sortMode = _uiState.value.sortMode,
+                    albumName = albumName,
+                    isDefaultAlbum = isDefaultAlbum,
+                )
                 outcome.fold(
                     onSuccess = { count ->
                         _uiState.update { it.copy(message = "Переименовано файлов: $count") }

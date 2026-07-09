@@ -1,6 +1,7 @@
 package com.timeshtamp.core.domain
 
 import kotlin.math.roundToInt
+import java.util.Locale
 
 data class StampCompressionSettings(
     val targetMegapixels: Float = DEFAULT_TARGET_MEGAPIXELS,
@@ -21,8 +22,8 @@ data class StampCompressionSettings(
         const val MIN_MEGAPIXELS = 2f
         const val MAX_MEGAPIXELS = 10f
         const val MEGAPIXEL_STEP = 0.5f
-        const val MIN_SIZE_KB = 100
-        const val MAX_SIZE_KB = 1024
+        const val MIN_SIZE_KB = 300
+        const val MAX_SIZE_KB = 1500
         const val SIZE_STEP_KB = 50
         const val DEFAULT_TARGET_MEGAPIXELS = 5f
         const val DEFAULT_TARGET_SIZE_KB = 400
@@ -56,10 +57,12 @@ data class StampCompressionSettings(
 
         fun formatSizeKb(value: Int): String {
             val kb = snapSizeKb(value.toFloat())
-            return if (kb >= 1024) {
-                "1 МБ"
+            if (kb < 1024) return "$kb КБ"
+            val mb = kb / 1024.0
+            return if (mb % 1.0 < 0.05) {
+                "${mb.toInt()} МБ"
             } else {
-                "$kb КБ"
+                String.format(Locale.US, "%.1f МБ", mb)
             }
         }
 
@@ -67,26 +70,42 @@ data class StampCompressionSettings(
             return if (value % 1f < 0.05f) {
                 "${value.toInt()} МП"
             } else {
-                String.format("%.1f МП", value)
+                String.format(Locale.US, "%.1f МП", value)
             }
         }
 
-        fun formatOutputSize(bytes: Int): String {
+        fun formatOutputSize(bytes: Long): String {
+            if (bytes < 1024) return "$bytes Б"
             val kb = (bytes + 1023) / 1024
-            return if (kb >= 1024) {
-                "1 МБ"
+            if (kb < 1024) return "$kb КБ"
+            val mb = bytes / (1024.0 * 1024.0)
+            return if (mb % 1.0 < 0.05) {
+                "${mb.toInt()} МБ"
             } else {
-                "$kb КБ"
+                String.format(Locale.US, "%.1f МБ", mb)
             }
         }
 
-        fun formatSummary(megapixels: Float, bytes: Int): String {
+        fun formatOutputSize(bytes: Int): String = formatOutputSize(bytes.toLong())
+
+        fun formatSummary(megapixels: Float, bytes: Long): String {
             return "Сжато: ${formatOutputMegapixels(megapixels)}, ${formatOutputSize(bytes)}"
         }
+
+        fun formatSummary(megapixels: Float, bytes: Int): String =
+            formatSummary(megapixels, bytes.toLong())
 
         fun formatSummaryWithLimitWarning(
             megapixels: Float,
             bytes: Int,
+            targetSizeKb: Int,
+        ): String {
+            return formatSummaryWithLimitWarning(megapixels, bytes.toLong(), targetSizeKb)
+        }
+
+        fun formatSummaryWithLimitWarning(
+            megapixels: Float,
+            bytes: Long,
             targetSizeKb: Int,
         ): String {
             val summary = formatSummary(megapixels, bytes)

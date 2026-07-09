@@ -19,9 +19,16 @@ class PhotoRenameService @Inject constructor(
     suspend fun renameBySortOrder(
         photos: List<PhotoRecord>,
         sortMode: GallerySortMode,
+        albumName: String,
+        isDefaultAlbum: Boolean,
     ): Result<Int> {
         if (photos.isEmpty()) return Result.success(0)
         val ordered = sortPhotos(photos, sortMode)
+        val albumPrefix = if (isDefaultAlbum) {
+            null
+        } else {
+            SequenceFileName.sanitizeAlbumPrefix(albumName)
+        }
         val tempSuffix = System.currentTimeMillis()
 
         try {
@@ -42,7 +49,7 @@ class PhotoRenameService @Inject constructor(
                 val ext = SequenceFileName.extensionFromFileName(
                     updated.stampedRelativePath.substringAfterLast('/'),
                 )
-                val finalStamped = SequenceFileName.stampedName(index + 1, ext)
+                val finalStamped = SequenceFileName.stampedName(index + 1, ext, albumPrefix)
                 val finalOriginal = "orig_$finalStamped"
                 val finalRecord = renamePair(updated, finalStamped, finalOriginal)
                 photoDao.upsert(finalRecord.toEntity())

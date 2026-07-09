@@ -105,6 +105,7 @@ fun GalleryScreen(
     val scope = rememberCoroutineScope()
     var hasMediaReadPermission by remember { mutableStateOf(context.hasMediaReadPermission()) }
     var newAlbumName by rememberSaveable { mutableStateOf("") }
+    var renameAlbumName by rememberSaveable { mutableStateOf("") }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var albumMenuExpanded by remember { mutableStateOf(false) }
     var selectionMenuExpanded by remember { mutableStateOf(false) }
@@ -343,6 +344,14 @@ fun GalleryScreen(
                                     )
                                     if (uiState.currentAlbumId != AlbumDefaults.ID) {
                                         DropdownMenuItem(
+                                            text = { Text("Переименовать альбом") },
+                                            onClick = {
+                                                albumMenuExpanded = false
+                                                renameAlbumName = uiState.currentAlbumName.orEmpty()
+                                                viewModel.openRenameAlbumDialog()
+                                            },
+                                        )
+                                        DropdownMenuItem(
                                             text = { Text("Удалить альбом") },
                                             onClick = {
                                                 albumMenuExpanded = false
@@ -450,13 +459,20 @@ fun GalleryScreen(
     }
 
     if (uiState.showRenameConfirm) {
+        val isDefaultAlbum = uiState.currentAlbumId == AlbumDefaults.ID
+        val albumName = uiState.currentAlbumName.orEmpty()
         AlertDialog(
             onDismissRequest = viewModel::closeRenameConfirm,
             title = { Text("Переименовать по порядку?") },
             text = {
                 Text(
-                    "Файлы будут переименованы в 01, 02, … по текущей сортировке " +
-                        "(${sortModeLabel(uiState.sortMode)}).",
+                    if (isDefaultAlbum) {
+                        "Файлы будут переименованы в 01.jpg, 02.jpg, … по текущей сортировке " +
+                            "(${sortModeLabel(uiState.sortMode)})."
+                    } else {
+                        "Файлы будут переименованы в $albumName-01.jpg, $albumName-02.jpg, … " +
+                            "по текущей сортировке (${sortModeLabel(uiState.sortMode)})."
+                    },
                 )
             },
             confirmButton = {
@@ -475,6 +491,34 @@ fun GalleryScreen(
             },
             dismissButton = {
                 TextButton(onClick = viewModel::closeRenameConfirm) { Text("Отмена") }
+            },
+        )
+    }
+
+    if (uiState.showRenameAlbumDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::closeRenameAlbumDialog,
+            title = { Text("Переименовать альбом") },
+            text = {
+                OutlinedTextField(
+                    value = renameAlbumName,
+                    onValueChange = { renameAlbumName = it },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.confirmRenameAlbum(renameAlbumName)
+                        renameAlbumName = ""
+                    },
+                    enabled = renameAlbumName.isNotBlank(),
+                ) { Text("Сохранить") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::closeRenameAlbumDialog) { Text("Отмена") }
             },
         )
     }

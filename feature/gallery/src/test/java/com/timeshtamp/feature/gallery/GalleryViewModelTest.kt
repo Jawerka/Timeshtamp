@@ -338,6 +338,79 @@ class GalleryViewModelTest {
     }
 
     @Test
+    fun confirmRenameAlbum_updatesAlbumName() = runTest {
+        val customAlbumId = "vacation"
+        val customAlbum = Album(
+            id = customAlbumId,
+            name = "Отпуск",
+            slug = "vacation",
+            createdAtMs = 2L,
+        )
+        val customPhotosFlow = MutableStateFlow(listOf(photoA, photoB))
+        every { photoRepository.observePhotosInAlbum(customAlbumId) } returns customPhotosFlow
+        coEvery { albumRepository.getAlbum(customAlbumId) } returns customAlbum
+        coEvery { albumRepository.renameAlbum(customAlbumId, "Лето 2026") } returns Unit
+
+        viewModel.openAlbum(customAlbumId)
+        advanceUntilIdle()
+        viewModel.confirmRenameAlbum("Лето 2026")
+        advanceUntilIdle()
+
+        coVerify { albumRepository.renameAlbum(customAlbumId, "Лето 2026") }
+        assertEquals("Лето 2026", viewModel.uiState.value.currentAlbumName)
+        assertEquals("Альбом переименован", viewModel.uiState.value.message)
+        assertFalse(viewModel.uiState.value.showRenameAlbumDialog)
+    }
+
+    @Test
+    fun confirmRenameAlbum_defaultAlbum_isNoOp() = runTest {
+        viewModel.openAlbum(AlbumDefaults.ID)
+        advanceUntilIdle()
+        viewModel.confirmRenameAlbum("Новое имя")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { albumRepository.renameAlbum(any(), any()) }
+        assertEquals(AlbumDefaults.NAME, viewModel.uiState.value.currentAlbumName)
+    }
+
+    @Test
+    fun confirmRenameByOrder_passesAlbumContext() = runTest {
+        val customAlbumId = "vacation"
+        val customAlbum = Album(
+            id = customAlbumId,
+            name = "Отпуск",
+            slug = "vacation",
+            createdAtMs = 2L,
+        )
+        val customPhotosFlow = MutableStateFlow(listOf(photoA, photoB))
+        every { photoRepository.observePhotosInAlbum(customAlbumId) } returns customPhotosFlow
+        coEvery { albumRepository.getAlbum(customAlbumId) } returns customAlbum
+        coEvery {
+            photoRenameService.renameBySortOrder(
+                photos = listOf(photoA, photoB),
+                sortMode = GallerySortMode.ASSIGNED_DESC,
+                albumName = "Отпуск",
+                isDefaultAlbum = false,
+            )
+        } returns Result.success(2)
+
+        viewModel.openAlbum(customAlbumId)
+        advanceUntilIdle()
+        viewModel.confirmRenameByOrder()
+        advanceUntilIdle()
+
+        coVerify {
+            photoRenameService.renameBySortOrder(
+                photos = listOf(photoA, photoB),
+                sortMode = GallerySortMode.ASSIGNED_DESC,
+                albumName = "Отпуск",
+                isDefaultAlbum = false,
+            )
+        }
+        assertEquals("Переименовано файлов: 2", viewModel.uiState.value.message)
+    }
+
+    @Test
     fun restamp_invalidDate_showsMessage() = runTest {
         viewModel.openAlbum(AlbumDefaults.ID)
         advanceUntilIdle()

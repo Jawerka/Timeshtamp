@@ -352,7 +352,7 @@ class PhotoProcessingServiceTest {
 
     @Test
     fun restamp_whenStampCompressed_recompressesStampedCopy() = runTest {
-        val compression = StampCompressionSettings(targetMegapixels = 2f, targetSizeKb = 200)
+        val compression = StampCompressionSettings(targetMegapixels = 2f, targetSizeKb = 300)
         every { settingsRepository.settings } returns flowOf(StampSettings(compression = compression))
         val compressedPhoto = samplePhoto.copy(stampCompressed = true)
         val bytesSlot = slot<ByteArray>()

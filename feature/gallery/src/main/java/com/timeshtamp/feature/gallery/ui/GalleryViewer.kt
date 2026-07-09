@@ -514,7 +514,7 @@ private fun ViewerBottomBar(photo: PhotoRecord) {
             stampedInfo?.let { info ->
                 Text(
                     text = "${info.width}×${info.height} · " +
-                        StampCompressionSettings.formatOutputSize(info.bytes.toInt()),
+                        StampCompressionSettings.formatOutputSize(info.bytes),
                     color = Color.White.copy(alpha = 0.75f),
                     style = MaterialTheme.typography.bodySmall,
                 )
