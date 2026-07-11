@@ -2,8 +2,10 @@ package com.timeshtamp.feature.settings
 
 import com.timeshtamp.core.domain.AppThemeMode
 import com.timeshtamp.core.domain.StampSettings
+import com.timeshtamp.core.storage.PhotoCatalogSyncService
 import com.timeshtamp.core.storage.PhotoProcessingService
 import com.timeshtamp.core.storage.StorageVisibilityManager
+import com.timeshtamp.core.storage.TimeshtampFolderAccess
 import com.timeshtamp.core.storage.prefs.SettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -29,6 +31,8 @@ class SettingsViewModelTest {
     private val settingsRepository = mockk<SettingsRepository>()
     private val visibilityManager = mockk<StorageVisibilityManager>(relaxed = true)
     private val photoProcessingService = mockk<PhotoProcessingService>(relaxed = true)
+    private val photoCatalogSyncService = mockk<PhotoCatalogSyncService>(relaxed = true)
+    private val folderAccess = mockk<TimeshtampFolderAccess>(relaxed = true)
     private lateinit var viewModel: SettingsViewModel
 
     @Before
@@ -36,11 +40,18 @@ class SettingsViewModelTest {
         Dispatchers.setMain(dispatcher)
         every { settingsRepository.settings } returns settingsFlow
         every { settingsRepository.themeMode } returns kotlinx.coroutines.flow.flowOf(AppThemeMode.SYSTEM)
+        every { settingsRepository.folderTreeUri } returns kotlinx.coroutines.flow.flowOf(null)
         coEvery { settingsRepository.updateSettings(any()) } answers {
             val transform = arg<(StampSettings) -> StampSettings>(0)
             settingsFlow.value = transform(settingsFlow.value)
         }
-        viewModel = SettingsViewModel(settingsRepository, visibilityManager, photoProcessingService)
+        viewModel = SettingsViewModel(
+            settingsRepository,
+            visibilityManager,
+            photoProcessingService,
+            photoCatalogSyncService,
+            folderAccess,
+        )
     }
 
     @After

@@ -49,6 +49,10 @@ class SettingsRepository @Inject constructor(
         prefs[SettingsRepositoryKeys.selectedAlbumId]
     }
 
+    val folderTreeUri: Flow<String?> = context.dataStore.data.map { prefs ->
+        prefs[SettingsRepositoryKeys.folderTreeUri]
+    }
+
     suspend fun setGallerySortMode(mode: GallerySortMode) {
         context.dataStore.edit { it[SettingsRepositoryKeys.gallerySortMode] = mode.name }
     }
@@ -94,5 +98,15 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setOnboardingDone() {
         context.dataStore.edit { it[SettingsRepositoryKeys.onboardingDone] = true }
+    }
+
+    suspend fun setFolderTreeUri(uri: String?) {
+        context.dataStore.edit { prefs ->
+            if (uri == null) {
+                prefs.remove(SettingsRepositoryKeys.folderTreeUri)
+            } else {
+                prefs[SettingsRepositoryKeys.folderTreeUri] = uri
+            }
+        }
     }
 }

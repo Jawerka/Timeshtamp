@@ -21,6 +21,9 @@ class AlbumRepository @Inject constructor(
     suspend fun getAlbum(id: String): Album? =
         albumDao.getById(id)?.toAlbum()
 
+    suspend fun getAlbumBySlug(slug: String): Album? =
+        albumDao.getBySlug(slug)?.toAlbum()
+
     suspend fun ensureDefaultAlbum(): Album {
         val existing = albumDao.getById(AlbumDefaults.ID)
         if (existing != null) return existing.toAlbum()

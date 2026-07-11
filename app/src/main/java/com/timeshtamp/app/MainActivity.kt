@@ -24,6 +24,7 @@ import com.timeshtamp.app.navigation.TimeshtampNavHost
 import com.timeshtamp.app.ui.theme.TimeshtampTheme
 import com.timeshtamp.core.ui.TimeshtampDimens
 import com.timeshtamp.core.ui.components.TimeshtampScreenScaffold
+import com.timeshtamp.core.storage.PhotoCatalogSyncService
 import com.timeshtamp.core.storage.StorageVisibilityManager
 import com.timeshtamp.core.storage.prefs.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
@@ -34,10 +35,14 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var visibilityManager: StorageVisibilityManager
+    @Inject lateinit var photoCatalogSyncService: PhotoCatalogSyncService
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        lifecycleScope.launch { visibilityManager.ensureOriginalsHidden() }
+        lifecycleScope.launch {
+            visibilityManager.ensureOriginalsHidden()
+            runCatching { photoCatalogSyncService.sync() }
+        }
         enableEdgeToEdge()
         setContent {
             val onboardingDone by settingsRepository.onboardingDone.collectAsStateWithLifecycle(false)

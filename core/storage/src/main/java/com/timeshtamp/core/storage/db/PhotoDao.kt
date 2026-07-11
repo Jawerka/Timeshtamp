@@ -75,6 +75,9 @@ interface PhotoDao {
     @Query("SELECT * FROM photos WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): PhotoEntity?
 
+    @Query("SELECT * FROM photos WHERE stampedRelativePath = :path LIMIT 1")
+    suspend fun getByStampedRelativePath(path: String): PhotoEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: PhotoEntity)
 

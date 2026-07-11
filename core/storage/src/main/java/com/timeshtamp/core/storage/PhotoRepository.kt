@@ -32,6 +32,9 @@ class PhotoRepository @Inject constructor(
     suspend fun getPhoto(id: String): PhotoRecord? =
         photoDao.getById(id)?.toRecord()
 
+    suspend fun getByStampedRelativePath(path: String): PhotoRecord? =
+        photoDao.getByStampedRelativePath(path)?.toRecord()
+
     suspend fun getAllPhotos(): List<PhotoRecord> =
         photoDao.getAll().map { it.toRecord() }
 

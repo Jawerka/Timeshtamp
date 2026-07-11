@@ -105,6 +105,7 @@ internal object SettingsRepositoryKeys {
     val lunchEndMinutes = androidx.datastore.preferences.core.intPreferencesKey("lunch_end_minutes")
     val gallerySortMode = androidx.datastore.preferences.core.stringPreferencesKey("gallery_sort_mode")
     val selectedAlbumId = androidx.datastore.preferences.core.stringPreferencesKey("selected_album_id")
+    val folderTreeUri = androidx.datastore.preferences.core.stringPreferencesKey("folder_tree_uri")
     val compressionTargetMegapixels = androidx.datastore.preferences.core.floatPreferencesKey("compression_target_megapixels")
     val compressionTargetSizeKb = androidx.datastore.preferences.core.intPreferencesKey("compression_target_size_kb")
 }

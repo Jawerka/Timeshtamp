@@ -42,6 +42,9 @@ interface AlbumDao {
     @Query("SELECT * FROM albums WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): AlbumEntity?
 
+    @Query("SELECT * FROM albums WHERE slug = :slug LIMIT 1")
+    suspend fun getBySlug(slug: String): AlbumEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: AlbumEntity)
 

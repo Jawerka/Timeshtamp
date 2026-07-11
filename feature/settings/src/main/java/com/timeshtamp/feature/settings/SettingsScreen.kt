@@ -1,5 +1,7 @@
 package com.timeshtamp.feature.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,7 +49,13 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val regenerateState by viewModel.regenerateState.collectAsStateWithLifecycle()
+    val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+    val folderTreeGranted by viewModel.folderTreeGranted.collectAsStateWithLifecycle()
     var showRegenerateConfirm by rememberSaveable { mutableStateOf(false) }
+
+    val folderAccessLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri -> viewModel.onFolderAccessGranted(uri) }
 
     if (showRegenerateConfirm) {
         AlertDialog(
@@ -78,6 +86,17 @@ fun SettingsScreen(
             state = regenerateState,
             onCancel = viewModel::cancelRegenerate,
             onDismiss = viewModel::dismissRegenerateResult,
+        )
+    }
+
+    if (syncState.message != null && !syncState.running) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissSyncResult,
+            title = { Text("Синхронизация галереи") },
+            text = { Text(syncState.message.orEmpty()) },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissSyncResult) { Text("Закрыть") }
+            },
         )
     }
 
@@ -308,6 +327,37 @@ fun SettingsScreen(
                         title = "Скрыть всю папку Timeshtamp",
                         checked = settings.hideAllFromGallery,
                         onChecked = { checked -> viewModel.update { it.copy(hideAllFromGallery = checked) } },
+                    )
+                }
+            }
+
+            TimeshtampSectionCard {
+                Column(verticalArrangement = Arrangement.spacedBy(TimeshtampDimens.sectionInnerSpacing)) {
+                    TimeshtampSectionHeader(
+                        title = "Галерея и папка",
+                        subtitle = "Синхронизация DCIM/Timeshtamp с базой приложения (.nomedia не мешает)",
+                    )
+                    OutlinedButton(
+                        onClick = viewModel::syncGallery,
+                        enabled = !syncState.running,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (syncState.running) "Синхронизация…" else "Синхронизировать галерею")
+                    }
+                    OutlinedButton(
+                        onClick = { folderAccessLauncher.launch(null) },
+                        enabled = !syncState.running,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            if (folderTreeGranted) "Переподключить доступ к папке" else "Доступ к папке Timeshtamp",
+                        )
+                    }
+                    Text(
+                        "Для файлов, скопированных вручную (adb, файловый менеджер), один раз выдайте доступ к DCIM/Timeshtamp. " +
+                            "Синхронизация добавляет и обновляет записи, но не удаляет лишние.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

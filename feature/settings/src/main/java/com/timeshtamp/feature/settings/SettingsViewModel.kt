@@ -1,12 +1,16 @@
 package com.timeshtamp.feature.settings
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.timeshtamp.core.domain.AppThemeMode
 import com.timeshtamp.core.domain.RegenerateResult
 import com.timeshtamp.core.domain.StampSettings
+import com.timeshtamp.core.storage.PhotoCatalogSyncService
 import com.timeshtamp.core.storage.PhotoProcessingService
 import com.timeshtamp.core.storage.StorageVisibilityManager
+import com.timeshtamp.core.storage.SyncResult
+import com.timeshtamp.core.storage.TimeshtampFolderAccess
 import com.timeshtamp.core.storage.prefs.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -16,6 +20,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -35,11 +40,20 @@ data class RegenerateUiState(
         get() = if (total == 0) 0f else current.toFloat() / total.toFloat()
 }
 
+data class SyncUiState(
+    val running: Boolean = false,
+    val result: SyncResult? = null,
+    val message: String? = null,
+    val folderAccessGranted: Boolean = false,
+)
+
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val visibilityManager: StorageVisibilityManager,
     private val photoProcessingService: PhotoProcessingService,
+    private val photoCatalogSyncService: PhotoCatalogSyncService,
+    private val folderAccess: TimeshtampFolderAccess,
 ) : ViewModel() {
     val settings: StateFlow<StampSettings> = settingsRepository.settings.stateIn(
         scope = viewModelScope,
@@ -52,6 +66,17 @@ class SettingsViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = AppThemeMode.SYSTEM,
     )
+
+    val folderTreeGranted: StateFlow<Boolean> = settingsRepository.folderTreeUri
+        .map { it != null }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = false,
+        )
+
+    private val _syncState = MutableStateFlow(SyncUiState())
+    val syncState: StateFlow<SyncUiState> = _syncState.asStateFlow()
 
     fun setThemeMode(mode: AppThemeMode) {
         viewModelScope.launch { settingsRepository.setThemeMode(mode) }
@@ -110,6 +135,57 @@ class SettingsViewModel @Inject constructor(
 
     fun dismissRegenerateResult() {
         _regenerateState.value = RegenerateUiState()
+    }
+
+    fun syncGallery() {
+        if (_syncState.value.running) return
+        viewModelScope.launch {
+            _syncState.value = SyncUiState(running = true)
+            val result = runCatching { photoCatalogSyncService.sync() }
+            _syncState.value = if (result.isSuccess) {
+                SyncUiState(
+                    running = false,
+                    result = result.getOrThrow(),
+                    message = buildSyncMessage(result.getOrThrow()),
+                )
+            } else {
+                SyncUiState(
+                    running = false,
+                    message = "Ошибка синхронизации: ${result.exceptionOrNull()?.message ?: "неизвестно"}",
+                )
+            }
+        }
+    }
+
+    fun onFolderAccessGranted(uri: Uri?) {
+        if (uri == null) return
+        viewModelScope.launch {
+            runCatching { folderAccess.saveTreeAccess(uri) }
+            _syncState.update {
+                it.copy(
+                    folderAccessGranted = true,
+                    message = "Доступ к папке Timeshtamp сохранён",
+                )
+            }
+            syncGallery()
+        }
+    }
+
+    fun dismissSyncResult() {
+        _syncState.value = SyncUiState(folderAccessGranted = _syncState.value.folderAccessGranted)
+    }
+
+    private fun buildSyncMessage(result: SyncResult): String {
+        return when {
+            result.imported == 0 && result.updated == 0 && result.errors == 0 ->
+                "Синхронизация: новых записей нет"
+            else -> buildString {
+                append("Добавлено: ${result.imported}")
+                if (result.updated > 0) append(", обновлено URI: ${result.updated}")
+                if (result.skipped > 0) append(", без изменений: ${result.skipped}")
+                if (result.errors > 0) append(", без пары original: ${result.errors}")
+            }
+        }
     }
 
     private fun buildRegenerateMessage(result: RegenerateResult): String {
